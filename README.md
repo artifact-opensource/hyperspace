@@ -1,35 +1,39 @@
-# HYPERSPACE
-## High-Dimensional Computational Substrate and Quantum Simulation Lab
+================================================================================
+   ___  _   _  ____  _   _  ____  ____  ____  ____  ____  ____  ____  ____  ____ 
+  / __|| | | ||  _ \| | | ||  _ \|  _ \|  _ \|  _ \|  _ \|  _ \|  _ \|  _ \|  _ \
+ | (__ | |_| || |_) | |_| || |_) | |_) | |_) | |_) | |_) | |_) | |_) | |_) | |_) |
+  \___| \___/ |  __/ \___/ |  __/|  __/|  __/|  __/|  __/|  __/|  __/|  __/|  __/
+               |_|    |_|    |_|    |_|    |_|    |_|    |_|    |_|    |_|    |_|
+================================================================================
+PROJECT HYPERSPACE | Sovereign Quantum Kernel
+================================================================================
 
-Hyperspace is a dedicated computational environment designed to move beyond binary logic into structural computation. It integrates a full-stack quantum simulation and orchestration layer to explore high-dimensional data patterns and develop hybrid quantum-classical intelligence models.
+## Overview
+Hyperspace is a research-driven framework for emulating high-dimensional Hilbert 
+spaces via Matrix Product States (MPS) and Projected Entangled Pair States (PEPS) 
+on consumer-grade GPU hardware. 
 
-## 🚀 Quick Links & Index
-Jump directly to the relevant documentation:
+The objective is to bypass the exponential memory wall of statevector simulation 
+and integrate quantum-enhanced tensor networks as native attention mechanisms 
+within the GLADIUS transformer architecture.
 
-- **[Developer Guide](./docs/DEVELOPER_GUIDE.md)** $\rightarrow$ *The "How-To" for building and running the system.*
-- **[Sovereign Kernel](./kernel.md)** $\rightarrow$ *The core execution logic and mathematical guardrails.*
-- **[Semantic Map](./SEMANTIC_MAP.md)** $\rightarrow$ *The logic flow from algorithm to silicon.*
-- **[Resource Map](./resources/COMPUTE_RESOURCE_MAP.md)** $\rightarrow$ *GPU/QPU infrastructure and access protocols.*
-- **[Trajectory & Roadmap](./HYPERSPACE_ROADMAP.md)** $\rightarrow$ *The project milestones and drift guard.*
-- **[Convergence White Paper](./HYPERSPACE_CONVERGENCE.md)** $\rightarrow$ *The definitive state of the project.*
+## Core Philosophy: GPU as Code (GaC)
+Hyperspace treats hardware as an algorithmic variable. By shifting the focus from 
+physical qubit counts to tensor contraction efficiency, we manifest quantum 
+computational advantages through mathematical realism and structural optimization.
 
-## Architecture
-The system is divided into four primary modules:
-1. **Transpiler**: Maps high-level quantum algorithms to low-level GPU-optimized tensor contractions.
-2. **Auto-Deductive Engine**: Iteratively optimizes transpilation configurations to maximize fidelity and minimize latency.
-3. **Analytics**: Provides statistical visualization of system performance and statevector fidelity.
-4. **Resources**: Contains research papers, GPU-as-Code implementations, and tensor network libraries.
+## System Architecture
+- /prototype: Core QPU emulation and tensor kernels.
+- /transpiler: Mapping high-level quantum circuits to physical native gates.
+- /experiments: Autonomous robotic research and iron-gap validation.
+- /DOCS: Technical specifications and architectural blueprints.
 
-## Installation
-Run the setup script to initialize the environment:
-```bash
-./setup.sh
-```
+## Quick Start
+1. Install dependencies: `pip install -r requirements.txt`
+2. Run Iron Validation: `python experiments/iron_validation.py`
+3. Explore the Kernel: `python prototype/mini_qpu.py`
 
-## Project Structure
-- `/transpiler`: Core transpilation logic.
-- `/autodeduce`: Optimization and configuration search.
-- `/analytics`: Performance tracking and visualization.
-- `/prototype`: Experimental transformer integrations and the Mini-QPU.
-- `/docs`: Best-in-class developer documentation.
-- `/resources`: Research and reference materials.
+## Status
+Current Phase: Sovereign Kernel Development (SVD-based Entanglement)
+Target: Native GLADIUS Integration.
+================================================================================
