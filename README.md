@@ -1,12 +1,16 @@
-================================================================================
-   ___  _   _  ____  _   _  ____  ____  ____  ____  ____  ____  ____  ____  ____ 
-  / __|| | | ||  _ \| | | ||  _ \|  _ \|  _ \|  _ \|  _ \|  _ \|  _ \|  _ \|  _ \
- | (__ | |_| || |_) | |_| || |_) | |_) | |_) | |_) | |_) | |_) | |_) | |_) | |_) |
-  \___| \___/ |  __/ \___/ |  __/|  __/|  __/|  __/|  __/|  __/|  __/|  __/|  __/
-               |_|    |_|    |_|    |_|    |_|    |_|    |_|    |_|    |_|    |_|
-================================================================================
+╔══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
+║                                                                                                                              ║
+║   ██╗  ██╗ ██╗   ██╗ ██████╗ ██╗   ██╗ ███████╗ ██████╗ ██╗   ██╗ ██████╗ ███████╗██╗   ██╗ ██████╗ ██████╗ ██████╗      ║
+║   ██║  ██║ ██║   ██║ ██╔══██╗ ██║   ██║ ██╔════╝ ██╔══██╗ ██║   ██║ ██╔══██╗ ██╔════╝ ██║   ██║ ██╔══██╗ ██╔══██╗ ██╔══██╗    ║
+║   ██║  ██║ ██║   ██║ ██████╔╝ ██║   ██║ ███████╗ ██████╔╝ ██║   ██║ ██████╔╝ █████╗   ██║   ██║ ██████╔╝ ██████╔╝ ██████╔╝    ║
+║   ██║  ██║ ██║   ██║ ██╔══██╗ ██║   ██║ ██╔════╝ ██╔══██╗ ██║   ██║ ██╔══██╗ ██╔══╝   ██║   ██║ ██╔══██╗ ██╔══██╗ ██╔══██╗    ║
+║   ╚██████╝ ╚██████╔╝ ██║  ██║ ╚██████╔╝ ███████╗ ██║  ██║ ╚██████╔╝ ██║  ██║ ███████╗ ╚██████╔╝ ██║  ██║ ██║  ██║ ██║  ██║    ║
+║     ╚═══╝   ╚═════╝  ╚═╝  ╚═╝   ╚═══╝   ╚══════╝ ╚═╝  ╚═╝    ╚═══╝  ╚═╝  ╚═╝ ╚══════╝   ╚═════╝  ╚═╝  ╚═╝ ╚═╝  ╚═╝ ╚═╝  ╚═╝    ║
+║                                                                                                                              ║
+╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
+
 PROJECT HYPERSPACE | Sovereign Quantum Kernel
-================================================================================
+----------------------------------------------------------------------------------------------------------------------------------
 
 ## Overview
 Hyperspace is a research-driven framework for emulating high-dimensional Hilbert 
@@ -23,10 +27,10 @@ physical qubit counts to tensor contraction efficiency, we manifest quantum
 computational advantages through mathematical realism and structural optimization.
 
 ## System Architecture
-- /prototype: Core QPU emulation and tensor kernels.
-- /transpiler: Mapping high-level quantum circuits to physical native gates.
-- /experiments: Autonomous robotic research and iron-gap validation.
-- /DOCS: Technical specifications and architectural blueprints.
+- /prototype    : Core QPU emulation and tensor kernels.
+- /transpiler   : Mapping high-level quantum circuits to physical native gates.
+- /experiments  : Autonomous robotic research and iron-gap validation.
+- /docs         : Technical specifications and architectural blueprints.
 
 ## Quick Start
 1. Install dependencies: `pip install -r requirements.txt`
@@ -36,4 +40,5 @@ computational advantages through mathematical realism and structural optimizatio
 ## Status
 Current Phase: Sovereign Kernel Development (SVD-based Entanglement)
 Target: Native GLADIUS Integration.
-================================================================================
+----------------------------------------------------------------------------------------------------------------------------------
+Sovereign Intelligence | Artifact Virtual | 2026
