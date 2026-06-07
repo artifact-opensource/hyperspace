@@ -1,0 +1,13 @@
+# Hyperspace Requirements
+numpy
+matplotlib
+qiskit
+qiskit-aer
+pennylane
+cirq
+amazon-braket-sdk
+pytket
+mitiq
+stim
+openfermion
+strawberryfields

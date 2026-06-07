@@ -1,0 +1,39 @@
+model:
+  name: gladius_v7
+  d_model: 2048
+  n_layers: 32
+  n_heads: 16
+  dim_feedforward: 8192
+  moe:
+    enabled: true
+    num_experts: 8
+    capacity_factor: 1.25
+    top_k: 2
+    expert_ffn_dim: 4096
+  dropout: 0.1
+  attention_dropout: 0.1
+
+data:
+  manifest: ../../data/manifest.json
+  seq_len: 1024
+  batch_size: 8
+  num_workers: 4
+  augment:
+    span_mask_prob: 0.1
+    language_mix_prob: 0.02
+
+optim:
+  name: AdamW
+  lr: 3e-4
+  weight_decay: 0.01
+  betas: [0.9, 0.98]
+
+scheduler:
+  name: cosine_annealing_warmup
+  warmup_steps: 5000
+  total_steps: 150000
+
+precision: fp16
+gradient_checkpointing: true
+seed: 42
+output_dir: runs/v7
