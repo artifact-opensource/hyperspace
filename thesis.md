@@ -4,7 +4,7 @@
 ## Ghost in the Machine
 > Topological Routing and Structural Decomposition in NISQ-Era Quantum Transpilation
 
-**Ali Shakil** 
+**Ali Shakil** <n>
 *Artifact Virtual*
 *Hyperspace Lab*
 *Quantum Compute Division* 
