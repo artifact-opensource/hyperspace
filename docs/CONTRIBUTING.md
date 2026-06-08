@@ -7,7 +7,7 @@ Status: Governance / Standards
 
 # Contributing Standards
 
-Project Hyperspace is a hyperspace cognitive kernel. Contributions must adhere to the structural and mathematical rigor required to maintain the integrity of the system.
+HS is a hyperspace cognitive kernel. Contributions must adhere to the structural and mathematical rigor required to maintain the integrity of the system.
 
 ## 1. Adding New Tensor Networks
 
