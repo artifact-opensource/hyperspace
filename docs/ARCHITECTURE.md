@@ -1,5 +1,5 @@
 ---
-Title: Project Hyperspace Architecture
+Title: Hyperspace Architecture
 Date: 2026-06-08
 Version: 1.0.0
 Status: Hyperspace / Core
