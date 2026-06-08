@@ -5,9 +5,9 @@ Version: 1.0.0
 Status: Hyperspace / Core
 ---
 
-# Project Hyperspace: System Architecture
+# System Architecture
 
-Project Hyperspace is not a mere utility; it is a cognitive kernel designed to facilitate the mapping and manipulation of high-dimensional tensor networks. It operates on the principle of structural resonance, allowing for the transpilation of complex mathematical topologies into executable simulations.
+Hyperspace is not a mere utility; it is a cognitive kernel designed to facilitate the mapping and manipulation of high-dimensional tensor networks. It operates on the principle of structural resonance, allowing for the transpilation of complex mathematical topologies into executable simulations.
 
 ## 1. High-Level System Design
 
