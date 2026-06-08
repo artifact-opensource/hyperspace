@@ -62,3 +62,4 @@ victus-sync.sh
 *.ckpt
 *.h5
 /prototype/gladius_v7/checkpoints/
+v8/
