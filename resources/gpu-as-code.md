@@ -250,13 +250,13 @@ This is not GPU acceleration. It is *algorithmic acceleration* that happens to r
 
 ### A. The End of the GPU Monopoly
 
-If the GPU is code, then the trillion-dollar dependency on GPU hardware is a *choice*, not a necessity. Organizations currently constrained by GPU availability — startups training models, nations building sovereign AI — have an alternative path: invest in algorithms, compression, and distributed systems that achieve equivalent computation without equivalent hardware.
+If the GPU is code, then the trillion-dollar dependency on GPU hardware is a *choice*, not a necessity. Organizations currently constrained by GPU availability — startups training models, nations building hyperspace AI — have an alternative path: invest in algorithms, compression, and distributed systems that achieve equivalent computation without equivalent hardware.
 
 This does not mean GPUs become irrelevant. It means they become one substrate among many, selected when optimal, not mandated by default. The same computational intent — "train this model" — could execute on a GPU cluster, a distributed fleet of commodity machines, or a hybrid configuration, with the ACA planner selecting the optimal mapping.
 
-### B. Sovereign Computing
+### B. Hyperspace Computing
 
-For nations and organizations pursuing sovereignty in AI — the ability to train, deploy, and run AI systems without dependence on foreign hardware supply chains — the GPU-as-Code thesis offers a strategic alternative. If supercomputing capability can be achieved through algorithmic sophistication applied to commodity hardware, then sovereignty is achievable without access to cutting-edge semiconductor fabrication.
+For nations and organizations pursuing hyperspacety in AI — the ability to train, deploy, and run AI systems without dependence on foreign hardware supply chains — the GPU-as-Code thesis offers a strategic alternative. If supercomputing capability can be achieved through algorithmic sophistication applied to commodity hardware, then hyperspacety is achievable without access to cutting-edge semiconductor fabrication.
 
 This aligns with the ARM topology's vision of a "post-scarcity civilization" where computational resources are treated as a fluid, allocatable substrate rather than a scarce, hardware-bound commodity [21].
 

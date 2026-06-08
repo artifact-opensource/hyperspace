@@ -14,6 +14,8 @@ class HyperspaceQPU:
         # Attempt to use CuPy, fallback to NumPy
         try:
             import cupy as cp
+            # Test a small allocation to verify driver health
+            cp.zeros((1,))
             self.xp = cp
             self.device = "GPU"
         except (ImportError, Exception):

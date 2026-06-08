@@ -50,8 +50,10 @@ class RoboticResearcher:
             }
             
             # Save result
-            with open(f"{self.results_dir}/{exp_id}.json", "w") as f:
+            result_path = f"{self.results_dir}/{exp_id}.json"
+            with open(result_path, "w") as f:
                 json.dump(result, f)
+            print(f"Saved {exp_id} to {result_path}")
                 
             return result
         except Exception as e:

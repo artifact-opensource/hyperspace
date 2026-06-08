@@ -1,7 +1,7 @@
 # 🧪 HYPERSPACE EXPERIMENT INDEX
 ## Autonomous QPU-Tensor Optimization Log
 
-This index tracks the autonomous search for the optimal Tensor Network (TN) configuration for the Sovereign QPU.
+This index tracks the autonomous search for the optimal Tensor Network (TN) configuration for the Hyperspace QPU.
 
 | Exp ID | Hypothesis | TN Architecture | Target Metric | Status | Result |
 |---------|------------|-----------------|---------------|--------|--------|

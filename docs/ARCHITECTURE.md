@@ -2,7 +2,7 @@
 Title: Project Hyperspace Architecture
 Date: 2026-06-08
 Version: 1.0.0
-Status: Sovereign / Core
+Status: Hyperspace / Core
 ---
 
 # Project Hyperspace: System Architecture
@@ -37,4 +37,4 @@ The operational flow of Hyperspace follows a linear progression from abstraction
 
 ## 3. Cognitive Kernel Philosophy
 
-Hyperspace treats information as geometry. By representing data as a tensor network, the system moves away from traditional linear processing and toward a model of simultaneous resonance. The 'Sovereign' nature of the project implies that the kernel is self-consistent and capable of evolving its own internal representations based on the data it processes.
+Hyperspace treats information as geometry. By representing data as a tensor network, the system moves away from traditional linear processing and toward a model of simultaneous resonance. The 'Hyperspace' nature of the project implies that the kernel is self-consistent and capable of evolving its own internal representations based on the data it processes.

@@ -29,4 +29,4 @@ computational advantages through mathematical realism and structural optimizatio
 
 
 ---
-Sovereign Intelligence | Artifact Virtual | 2026
+Hyperspace Intelligence | Artifact Virtual | 2026

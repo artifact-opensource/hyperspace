@@ -1,5 +1,5 @@
 # 📚 HYPERSPACE DEVELOPER GUIDE
-## Building the Sovereign Quantum Kernel
+## Building the Hyperspace Quantum Kernel
 
 Welcome to the Hyperspace development environment. This guide is designed to take you from a classical programmer to a quantum-structural engineer.
 
