@@ -1,40 +1,57 @@
 ---
 Title: Hyperspace Architecture
-Date: 2026-06-08
-Version: 1.0.0
-Status: Hyperspace / Core
+Version: 2.0.0 (matches code v0.3.0)
+Status: Core
 ---
 
 # System Architecture
 
-Hyperspace is not a mere utility; it is a cognitive kernel designed to facilitate the mapping and manipulation of high-dimensional tensor networks. It operates on the principle of structural resonance, allowing for the transpilation of complex mathematical topologies into executable simulations.
+Hyperspace simulates quantum circuits as **Matrix Product States** and compiles circuits for a
+restricted gate set and qubit connectivity. A separate package, **GPU as Code (GaC)**, measures
+the machine it runs on and routes tensor/attention work accordingly.
 
-## 1. High-Level System Design
+## 1. Components
 
-The system is partitioned into four primary functional domains:
+### `prototype/`: the MPS QPU
+* `gates.py`: gate matrices; one convention everywhere (qubit 0 = most significant bit).
+* `mini_qpu.py` (`HyperspaceQPU`): a chain of tensors `(left bond, 2, right bond)`.
+  Single-qubit gates are exact. A two-qubit gate on neighbours is contract -> apply -> SVD ->
+  truncate (`bond_dimension`, `cutoff`); non-neighbours use SWAPs. An orthogonality centre is
+  tracked so truncation is optimal. Discarded weight is accumulated (`truncation_error`,
+  `fidelity_estimate`). Observables: exact transfer-matrix expectation values, exact sampling.
+* `reference_sim.py`: exact statevector simulator used only as ground truth in tests/experiments.
+* `quantum_features.py`, `sovereign_transformer.py`: quantum fidelity-kernel attention (torch).
+* `gladius_v7/`: language-model architecture (see its config module for sizing).
 
-### 1.1 The Prototype (`/prototype`)
-The core implementation of the Hyperspace kernel. This layer handles the instantiation of tensor networks and the management of their internal state. It serves as the ground truth for all structural operations.
+### `transpiler/core.py`
+1. **Decompose** any 1-/2-/3-qubit gate into `{CX, RZ, SX, X}` (up to global phase).
+2. **Route** on a coupling graph; SWAPs are inserted along the lowest-error path
+   (`CalibrationAwareRouter`, Dijkstra on `-ln(1-p)`).
+3. **Fold** (RZ merging, `SX.SX -> X`, `CX.CX` cancellation, commutation of RZ through CX
+   controls and X through CX targets) to a fixed point.
 
-### 1.2 The Transpiler (`/transpiler`)
-The bridge between abstract mathematical specification and concrete execution. The transpiler parses high-level tensor definitions and maps them to the underlying compute substrate, ensuring that the topological integrity of the network is preserved during the transition.
+`transpile()` returns the physical circuit, the final logical-to-physical layout, SWAP count,
+depth before/after and an estimated success probability.
 
-### 1.3 The Experiments (`/experiments`)
-A sandbox for empirical validation. This domain contains specific configurations and test cases designed to push the boundaries of the kernel, testing for convergence, stability, and emergent properties within the tensor networks.
+### `resources/gac/`: GPU as Code
+`calibrator.py` (measure), `planner.py` (decide), `runtime.py` (execute / wrap models),
+`kernels*.py` (algorithms). Decisions follow measurements; approximate algorithms (block-sparse
+attention) are opt-in.
 
-### 1.4 The Resources (`/resources`)
-The knowledge base and data repository. This includes pre-defined network topologies, weight sets, and the mathematical constants required for high-fidelity simulations.
+### `experiments/`
+Measured benchmarks: fidelity vs bond dimension against the exact simulator, transpilation
+depth expansion, configuration sweeps. Results are written to `experiments/results/`.
 
-## 2. Data Flow and Execution Pipeline
+## 2. Data flow
+```
+circuit (list of dict ops)
+   -> transpiler.decompose -> route (coupling graph + calibration) -> fold
+   -> HyperspaceQPU.run   (MPS, chi-limited)
+   -> expectation values / samples / fidelity estimate
+```
 
-The operational flow of Hyperspace follows a linear progression from abstraction to manifestation:
-
-1. **Specification**: A tensor network is defined via the `HYPERSPACE_SPEC` or a custom resource file.
-2. **Transpilation**: The `transpiler/core.py` processes the specification, resolving dependencies and mapping the topology to a computational graph.
-3. **Instantiation**: The `prototype` kernel initializes the network, allocating memory and setting initial states.
-4. **Simulation**: The system executes the simulation, iterating through the tensor network to observe state transitions.
-5. **Analysis**: Results are captured within the `experiments` directory for post-hoc evaluation.
-
-## 3. Cognitive Kernel Philosophy
-
-Hyperspace treats information as geometry. By representing data as a tensor network, the system moves away from traditional linear processing and toward a model of simultaneous resonance. The 'Hyperspace' nature of the project implies that the kernel is self-consistent and capable of evolving its own internal representations based on the data it processes.
+## 3. What MPS can and cannot do
+Cost is governed by entanglement, not qubit count. Low-entanglement circuits (GHZ states, shallow
+nearest-neighbour circuits) run on hundreds of qubits with tiny bond dimension. Deep random
+circuits (Quantum-Volume-like) need bond dimension about 2^(n/2) and are the worst case; there
+MPS offers no advantage over a statevector (`rigor_test.py` prints the growth).

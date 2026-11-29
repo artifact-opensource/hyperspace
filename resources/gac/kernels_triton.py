@@ -289,3 +289,7 @@ if __name__ == "__main__":
     print("╚══════════════════════════════════════════════════════════════════╝")
     
     benchmark_triton()
+
+
+# Back-compat alias: older runtime versions imported this name.
+triton_fused_attention = triton_attention

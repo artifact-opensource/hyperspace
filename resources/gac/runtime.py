@@ -22,6 +22,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import math
+import os
 import time as time_module
 from typing import Optional, Tuple, Dict, Any
 from dataclasses import dataclass, field
@@ -77,21 +78,45 @@ class GaCRuntime:
     "GPU available → use GPU."
     """
     
-    def __init__(self, preferred: SubstrateType = SubstrateType.AUTO, profile: bool = False):
+    def __init__(self, preferred: SubstrateType = SubstrateType.AUTO, profile: bool = False,
+                 calibration=None, allow_approximate: bool = False, use_triton: bool = False):
+        """
+        calibration:       a Calibrator or a path to a calibration JSON. Thresholds come
+                           from its MEASUREMENTS (see Calibrator.thresholds()).
+        allow_approximate: let mode='auto' use block-sparse attention (an approximation)
+                           when calibration says it is faster. Off by default.
+        use_triton:        opt in to the custom Triton kernels (not yet calibrated).
+        """
         self.preferred = preferred
         self.profile = profile
+        self.allow_approximate = allow_approximate
+        self.use_triton = use_triton
         self.substrate = self._detect()
         self.history: list[RoutingDecision] = []
-        
-        # Thresholds (tuned from benchmark data on RTX 2050 + i3-1005G1)
-        self.sparse_attention_threshold = 256   # Above this seq_len, sparse beats dense
-        self.strassen_threshold = 2048          # Above this, Strassen beats BLAS on CPU
-        self.gpu_matmul_threshold = 128         # Below this, GPU overhead > benefit
-        
-        # Custom Triton kernels (if available)
+
+        # Switch points. None = never switch. Defaults are conservative; a calibration
+        # file overrides them with measured values.
+        self.sparse_attention_threshold: Optional[int] = None
+        self.strassen_threshold: Optional[int] = None      # no Strassen path in the torch runtime
+        self.gpu_matmul_threshold: float = 128             # default; overridden by calibration
+        self.calibration = None
+        if isinstance(calibration, (str, os.PathLike)):
+            from .calibrator import Calibrator
+            calibration = Calibrator.load(str(calibration))
+        if calibration is not None:
+            self.calibration = calibration
+            t = calibration.thresholds()
+            self.sparse_attention_threshold = t['sparse_attention_threshold']
+            self.strassen_threshold = t['strassen_threshold']
+            if t['gpu_matmul_threshold'] is not None:
+                self.gpu_matmul_threshold = t['gpu_matmul_threshold']
+            elif calibration.has_cuda:
+                self.gpu_matmul_threshold = math.inf       # measured: CPU won at every size
+
+        # Custom Triton kernels (opt-in)
         self._triton_matmul = None
         self._triton_attention = None
-        if self.substrate.has_triton:
+        if self.use_triton and self.substrate.has_triton:
             self._load_triton_kernels()
     
     def _detect(self) -> SubstrateInfo:
@@ -118,11 +143,12 @@ class GaCRuntime:
     def _load_triton_kernels(self):
         """Load custom Triton kernels if available."""
         try:
-            from .kernels_triton import triton_matmul, triton_fused_attention
+            from .kernels_triton import triton_matmul, triton_attention
             self._triton_matmul = triton_matmul
-            self._triton_attention = triton_fused_attention
-        except (ImportError, RuntimeError):
-            pass
+            self._triton_attention = triton_attention
+        except (ImportError, RuntimeError) as e:  # do not fail silently: say why Triton is off
+            import warnings
+            warnings.warn(f"GaC: Triton kernels unavailable ({type(e).__name__}: {e})")
     
     def _should_use_gpu(self, op: str, n: int, memory_bytes: int = 0) -> bool:
         """Decide whether to route to GPU based on operation characteristics."""
@@ -164,7 +190,7 @@ class GaCRuntime:
         Routes based on matrix size and available hardware:
         - Small (< 128): CPU BLAS (GPU overhead not worth it)
         - Medium: GPU cuBLAS if available, else CPU BLAS
-        - Large (> 2048, CPU-only): Strassen for complexity reduction
+        Thresholds come from calibration when supplied (see __init__).
         """
         n = max(A.shape[-2], A.shape[-1], B.shape[-1])
         mem = A.numel() * 4 + B.numel() * 4 + A.shape[-2] * B.shape[-1] * 4
@@ -176,8 +202,8 @@ class GaCRuntime:
             A_dev = A.cuda() if not A.is_cuda else A
             B_dev = B.cuda() if not B.is_cuda else B
             
-            # Try Triton custom kernel for medium sizes (where it beats cuBLAS)
-            if self._triton_matmul and 256 <= n <= 1024:
+            # Opt-in Triton kernel (2-D only; not calibrated, so never chosen by default)
+            if self._triton_matmul and A_dev.dim() == 2 and B_dev.dim() == 2 and 256 <= n <= 1024:
                 result = self._triton_matmul(A_dev, B_dev)
                 algo = 'triton'
             else:
@@ -196,6 +222,12 @@ class GaCRuntime:
             self._record('matmul', n, 'cpu', algo, time_module.perf_counter() - t0)
             return result
     
+    def _move(self, x: torch.Tensor) -> torch.Tensor:
+        """Move to GPU only when the caller explicitly asked for CUDA (no hidden transfers)."""
+        if self.preferred == SubstrateType.CUDA and self.substrate.has_cuda and not x.is_cuda:
+            return x.cuda()
+        return x
+
     def attention(
         self,
         Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
@@ -203,177 +235,171 @@ class GaCRuntime:
         mode: str = 'auto',
         block_size: int = 32,
         top_k_blocks: int = 4,
+        causal: bool = False,
     ) -> torch.Tensor:
         """
-        Substrate-aware attention computation.
-        
+        Substrate-aware attention. Q, K, V: (B, H, S, D).
+
+        Semantics are identical in EVERY mode:
+          * mask=None, causal=False  -> full (bidirectional) attention
+          * causal=True              -> position i attends to positions <= i
+          * mask                     -> boolean / 0-1 KEEP mask (nonzero = attend),
+                                        broadcastable to (B, H, S, S); combined with causal.
+                                        (Additive float masks are not supported.)
+
         Modes:
-        - 'auto': choose based on sequence length and hardware
-        - 'dense': standard scaled dot-product attention
-        - 'sparse': block-sparse attention (O(n*k*bs) vs O(n²))
-        - 'flash': use PyTorch's scaled_dot_product_attention (FlashAttention on GPU)
-        
-        The GaC thesis: at sufficient sequence length, block-sparse attention
-        on CPU beats dense attention on GPU. The algorithm IS the accelerator.
+          'auto'   exact fused SDPA, unless allow_approximate and calibration says
+                   block-sparse is faster at this length (and no explicit mask is given)
+          'dense'  explicit softmax(QK^T)V
+          'flash'  torch scaled_dot_product_attention (fused/FlashAttention when available)
+          'sparse' block-sparse APPROXIMATION (mask not supported; causal supported)
         """
-        # Q shape: (B, H, S, D)
         seq_len = Q.shape[-2]
         head_dim = Q.shape[-1]
-        mem = (Q.numel() + K.numel() + V.numel() + seq_len * seq_len * Q.shape[0] * Q.shape[1]) * 4
-        
         t0 = time_module.perf_counter()
-        
-        # Mode selection
+
         if mode == 'auto':
-            if seq_len > self.sparse_attention_threshold:
+            sparse_ok = (self.allow_approximate and self.sparse_attention_threshold is not None
+                         and seq_len >= self.sparse_attention_threshold and mask is None)
+            if sparse_ok:
                 mode = 'sparse'
-            elif self.substrate.has_cuda and hasattr(F, 'scaled_dot_product_attention'):
+            elif hasattr(F, 'scaled_dot_product_attention'):
                 mode = 'flash'
             else:
                 mode = 'dense'
-        
+
         if mode == 'sparse':
-            result = self._attention_block_sparse(Q, K, V, block_size, top_k_blocks)
-            substrate = 'cpu' if not Q.is_cuda else 'cuda'
-            self._record('attention', seq_len, substrate, 'block_sparse', time_module.perf_counter() - t0)
-            return result
-        
-        elif mode == 'flash':
-            Q_dev = Q.cuda() if not Q.is_cuda and self.substrate.has_cuda else Q
-            K_dev = K.cuda() if not K.is_cuda and self.substrate.has_cuda else K
-            V_dev = V.cuda() if not V.is_cuda and self.substrate.has_cuda else V
-            
-            result = F.scaled_dot_product_attention(
-                Q_dev, K_dev, V_dev,
-                attn_mask=mask.cuda() if mask is not None and not mask.is_cuda and self.substrate.has_cuda else mask,
-                is_causal=mask is None,
-            )
-            
-            if not Q.is_cuda and result.is_cuda:
-                result = result.cpu()
-            
-            self._record('attention', seq_len, 'cuda', 'flash', time_module.perf_counter() - t0)
-            return result
-        
-        else:  # dense
-            scores = torch.matmul(Q, K.transpose(-2, -1)) / math.sqrt(head_dim)
             if mask is not None:
-                scores = scores.masked_fill(mask == 0, float('-inf'))
-            attn = F.softmax(scores, dim=-1)
-            result = torch.matmul(attn, V)
-            substrate = 'cuda' if Q.is_cuda else 'cpu'
-            self._record('attention', seq_len, substrate, 'dense', time_module.perf_counter() - t0)
+                raise ValueError("block-sparse attention does not support an explicit mask; use causal=True or another mode")
+            result = self._attention_block_sparse(Q, K, V, block_size, top_k_blocks, causal=causal)
+            self._record('attention', seq_len, 'cuda' if Q.is_cuda else 'cpu', 'block_sparse',
+                         time_module.perf_counter() - t0)
             return result
-    
+
+        if mode == 'flash':
+            Qd, Kd, Vd = self._move(Q), self._move(K), self._move(V)
+            if mask is not None:
+                keep = self._move(mask) if mask.dtype == torch.bool else self._move(mask) != 0
+                if causal:
+                    keep = keep & torch.ones(seq_len, seq_len, dtype=torch.bool, device=Qd.device).tril()
+                result = F.scaled_dot_product_attention(Qd, Kd, Vd, attn_mask=keep)
+            else:
+                result = F.scaled_dot_product_attention(Qd, Kd, Vd, is_causal=causal)
+            self._record('attention', seq_len, 'cuda' if result.is_cuda else 'cpu', 'flash',
+                         time_module.perf_counter() - t0)
+            return result
+
+        # dense
+        scores = torch.matmul(Q, K.transpose(-2, -1)) / math.sqrt(head_dim)
+        if causal:
+            tri = torch.ones(seq_len, seq_len, dtype=torch.bool, device=Q.device).tril()
+            scores = scores.masked_fill(~tri, float('-inf'))
+        if mask is not None:
+            scores = scores.masked_fill(mask == 0, float('-inf'))
+        result = torch.matmul(F.softmax(scores, dim=-1), V)
+        self._record('attention', seq_len, 'cuda' if Q.is_cuda else 'cpu', 'dense', time_module.perf_counter() - t0)
+        return result
+
     def _attention_block_sparse(
         self,
         Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
         block_size: int = 32,
         top_k_blocks: int = 4,
+        causal: bool = False,
     ) -> torch.Tensor:
         """
-        Block-sparse attention in PyTorch.
-        
-        O(n * k * block_size) instead of O(n²).
-        Selects top-k key blocks per query block using a cheap proxy
-        (block-mean dot product), then computes full attention only
-        within selected blocks.
+        Block-sparse attention (APPROXIMATE): each query block attends to its own block
+        plus the highest-scoring other blocks (block-mean proxy), `top_k_blocks` in total.
+        Padding keys are masked; with causal=True future keys are masked exactly.
+        Equals dense attention when top_k_blocks >= number of blocks.
         """
         B, H, S, D = Q.shape
-        n_blocks = (S + block_size - 1) // block_size
-        top_k = min(top_k_blocks, n_blocks)
-        
-        # Compute block means for cheap routing
-        # Pad Q, K, V to full blocks
-        pad_len = n_blocks * block_size - S
-        if pad_len > 0:
-            Q = F.pad(Q, (0, 0, 0, pad_len))
-            K = F.pad(K, (0, 0, 0, pad_len))
-            V = F.pad(V, (0, 0, 0, pad_len))
-        
-        # Reshape into blocks: (B, H, n_blocks, block_size, D)
-        Q_blocks = Q.view(B, H, n_blocks, block_size, D)
-        K_blocks = K.view(B, H, n_blocks, block_size, D)
-        V_blocks = V.view(B, H, n_blocks, block_size, D)
-        
-        # Block-level routing scores (cheap proxy)
-        Q_means = Q_blocks.mean(dim=3)  # (B, H, n_blocks, D)
-        K_means = K_blocks.mean(dim=3)  # (B, H, n_blocks, D)
-        block_scores = torch.matmul(Q_means, K_means.transpose(-2, -1)) / math.sqrt(D)  # (B, H, nb, nb)
-        
-        # Select top-k blocks per query block
-        _, top_indices = block_scores.topk(top_k, dim=-1)  # (B, H, nb, top_k)
-        
-        # Compute attention only for selected blocks
-        output = torch.zeros_like(Q)
-        
-        for qi in range(n_blocks):
-            q = Q_blocks[:, :, qi]  # (B, H, bs, D)
-            
-            # Gather selected K, V blocks
-            indices = top_indices[:, :, qi]  # (B, H, top_k)
-            
-            # Expand indices for gather: (B, H, top_k, 1, 1) → (B, H, top_k, bs, D)
-            idx_expanded = indices.unsqueeze(-1).unsqueeze(-1).expand(-1, -1, -1, block_size, D)
-            selected_K = K_blocks.gather(2, idx_expanded).view(B, H, top_k * block_size, D)
-            selected_V = V_blocks.gather(2, idx_expanded).view(B, H, top_k * block_size, D)
-            
-            # Full attention within selected blocks
-            scores = torch.matmul(q, selected_K.transpose(-2, -1)) / math.sqrt(D)
-            attn = F.softmax(scores, dim=-1)
-            out = torch.matmul(attn, selected_V)
-            
-            output[:, :, qi * block_size:(qi + 1) * block_size] = out
-        
-        # Remove padding
-        return output[:, :, :S, :]
-    
+        nb = (S + block_size - 1) // block_size
+        k_eff = min(top_k_blocks, nb)
+        pad = nb * block_size - S
+        if pad > 0:
+            Q = F.pad(Q, (0, 0, 0, pad))
+            K = F.pad(K, (0, 0, 0, pad))
+            V = F.pad(V, (0, 0, 0, pad))
+        Qb = Q.reshape(B, H, nb, block_size, D)      # reshape, not view: inputs are often non-contiguous
+        Kb = K.reshape(B, H, nb, block_size, D)
+        Vb = V.reshape(B, H, nb, block_size, D)
+
+        valid = (torch.arange(nb * block_size, device=Q.device) < S).to(Q.dtype).view(1, 1, nb, block_size, 1)
+        counts = valid.sum(dim=3).clamp_min(1)
+        Qm = (Qb * valid).sum(dim=3) / counts
+        Km = (Kb * valid).sum(dim=3) / counts
+        bscores = torch.matmul(Qm, Km.transpose(-2, -1)) / math.sqrt(D)          # (B,H,nb,nb)
+        eye = torch.eye(nb, dtype=torch.bool, device=Q.device)
+        bscores = bscores.masked_fill(eye, float('inf'))                          # always keep own block
+        if causal:
+            future = torch.ones(nb, nb, dtype=torch.bool, device=Q.device).triu(1)
+            bscores = bscores.masked_fill(future, float('-inf'))
+        top_idx = bscores.topk(k_eff, dim=-1).indices                            # (B,H,nb,k)
+
+        pos = torch.arange(block_size, device=Q.device)
+        outs = []
+        for qi in range(nb):
+            idx = top_idx[:, :, qi]                                               # (B,H,k)
+            gi = idx[..., None, None].expand(-1, -1, -1, block_size, D)
+            selK = Kb.gather(2, gi).reshape(B, H, k_eff * block_size, D)
+            selV = Vb.gather(2, gi).reshape(B, H, k_eff * block_size, D)
+            key_pos = (idx[..., None] * block_size + pos).reshape(B, H, k_eff * block_size)
+            q_pos = qi * block_size + pos
+            scores = torch.matmul(Qb[:, :, qi], selK.transpose(-2, -1)) / math.sqrt(D)
+            invalid = key_pos[:, :, None, :] >= S                                 # padded keys
+            if causal:
+                invalid = invalid | (key_pos[:, :, None, :] > q_pos[None, None, :, None])
+            scores = scores.masked_fill(invalid, float('-inf'))
+            outs.append(torch.matmul(F.softmax(scores, dim=-1), selV))
+        out = torch.stack(outs, dim=2).reshape(B, H, nb * block_size, D)
+        return out[:, :, :S, :]
+
     def linear_attention(
         self,
         Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
+        causal: bool = False, chunk: int = 64,
     ) -> torch.Tensor:
         """
-        Linear attention O(n) path.
-        Feature map: elu(x) + 1 for non-negative dot products.
-        
-        This is always efficient regardless of substrate —
-        the algorithm itself is O(n), making GPU parallelism unnecessary.
+        Linear attention with feature map elu(x)+1. O(n) in sequence length.
+
+        causal=False: global KV summary (bidirectional).
+        causal=True : exact causal version via chunked running state (the plain global
+                      summary would leak future tokens into the past).
         """
-        Q_feat = F.elu(Q) + 1
-        K_feat = F.elu(K) + 1
-        
-        # KV = K^T @ V: (B, H, D, D)
-        KV = torch.matmul(K_feat.transpose(-2, -1), V)
-        # Normalizer: sum of K features
-        Z = K_feat.transpose(-2, -1).sum(dim=-1, keepdim=True)
-        
-        # Output = (Q @ KV) / (Q @ Z)
-        output = torch.matmul(Q_feat, KV) / (torch.matmul(Q_feat, Z) + 1e-6)
-        return output
-    
+        Qf = F.elu(Q) + 1
+        Kf = F.elu(K) + 1
+        if not causal:
+            KV = torch.matmul(Kf.transpose(-2, -1), V)
+            Z = Kf.transpose(-2, -1).sum(dim=-1, keepdim=True)
+            return torch.matmul(Qf, KV) / (torch.matmul(Qf, Z) + 1e-6)
+        B, H, S, D = Q.shape
+        state = Q.new_zeros(B, H, D, V.shape[-1])
+        z = Q.new_zeros(B, H, D)
+        outs = []
+        for s0 in range(0, S, chunk):
+            q, k, v = Qf[:, :, s0:s0 + chunk], Kf[:, :, s0:s0 + chunk], V[:, :, s0:s0 + chunk]
+            intra = torch.matmul(q, k.transpose(-2, -1)).tril()
+            num = torch.matmul(q, state) + torch.matmul(intra, v)
+            den = torch.matmul(q, z.unsqueeze(-1)).squeeze(-1) + intra.sum(dim=-1)
+            outs.append(num / (den.unsqueeze(-1) + 1e-6))
+            state = state + torch.matmul(k.transpose(-2, -1), v)
+            z = z + k.sum(dim=2)
+        return torch.cat(outs, dim=2)
+
     def hybrid_attention(
         self,
         Q: torch.Tensor, K: torch.Tensor, V: torch.Tensor,
         alpha: torch.Tensor,
         mask: Optional[torch.Tensor] = None,
+        causal: bool = False,
     ) -> torch.Tensor:
         """
-        SLA² hybrid attention with GaC routing.
-        
-        α * softmax_path + (1-α) * linear_path
-        
-        The linear path ALWAYS runs on current device (it's O(n), no benefit from GPU).
-        The softmax path is routed by the planner based on seq_len and hardware.
-        
-        This is the core GaC integration point for GLADIUS.
+        SLA^2-style hybrid:  alpha * softmax_path + (1 - alpha) * linear_path.
+        Both paths honour `causal`, so a causal LM does not leak future tokens.
         """
-        # Linear path — always efficient, run on current device
-        O_linear = self.linear_attention(Q, K, V)
-        
-        # Softmax path — routed by planner
-        O_softmax = self.attention(Q, K, V, mask=mask, mode='auto')
-        
-        # Blend
+        O_linear = self.linear_attention(Q, K, V, causal=causal)
+        O_softmax = self.attention(Q, K, V, mask=mask, mode='auto', causal=causal)
         return alpha * O_softmax + (1 - alpha) * O_linear
     
     # ================================================================
@@ -390,11 +416,11 @@ class GaCRuntime:
         x_min = x.min()
         x_max = x.max()
         qmax = (1 << bits) - 1
-        scale = (x_max - x_min) / qmax if x_max != x_min else torch.tensor(1.0)
-        zero_point = torch.round(-x_min / scale).int()
+        scale = (x_max - x_min) / qmax if x_max != x_min else torch.ones((), device=x.device, dtype=x.dtype)
+        zero_point = torch.clamp(torch.round(-x_min / scale), 0, qmax).int()
         
         x_quant = torch.clamp(torch.round(x / scale + zero_point.float()), 0, qmax)
-        x_quant = x_quant.to(torch.uint8 if bits <= 8 else torch.int16)
+        x_quant = x_quant.to(torch.uint8 if bits <= 8 else torch.int32)
         
         meta = {'scale': scale, 'zero_point': zero_point, 'bits': bits, 'dtype': x.dtype}
         return x_quant, meta
@@ -407,7 +433,7 @@ class GaCRuntime:
     # Model Wrapping — Patch GLADIUS kernel with GaC routing
     # ================================================================
     
-    def wrap_attention(self, attn_module: nn.Module) -> nn.Module:
+    def wrap_attention(self, attn_module: nn.Module, causal: bool = True) -> nn.Module:
         """
         Patch a HybridAttention module to use GaC routing.
         
@@ -424,6 +450,8 @@ class GaCRuntime:
             memory_keys: Optional[torch.Tensor] = None,
             memory_values: Optional[torch.Tensor] = None,
         ) -> torch.Tensor:
+            if memory_keys is not None or memory_values is not None:
+                raise NotImplementedError("GaC wrapper does not implement memory keys/values; refusing to drop them silently")
             B, S, D = x.shape
             
             # Project to multi-head (using original weights)
@@ -441,7 +469,7 @@ class GaCRuntime:
             
             # === GaC ROUTING ===
             # Hybrid attention with substrate-aware routing
-            O = runtime.hybrid_attention(Q, K, V, alpha, mask=mask)
+            O = runtime.hybrid_attention(Q, K, V, alpha, mask=mask, causal=causal)
             
             # Reshape and project
             O = O.transpose(1, 2).contiguous().view(B, S, D)
@@ -450,7 +478,11 @@ class GaCRuntime:
         attn_module.forward = gac_forward
         return attn_module
     
-    def wrap_model(self, model: nn.Module) -> nn.Module:
+    def attention_fn(self, mode: str = 'auto'):
+        """A callable fn(Q, K, V, causal) -> out for modules that expose set_attention_impl()."""
+        return lambda Q, K, V, causal=True: self.attention(Q, K, V, mode=mode, causal=causal)
+
+    def wrap_model(self, model: nn.Module, causal: bool = True) -> nn.Module:
         """
         Wrap an entire GLADIUS kernel with GaC routing.
         
@@ -460,15 +492,22 @@ class GaCRuntime:
         """
         patched = 0
         for name, module in model.named_modules():
-            # Find HybridAttention modules
-            if hasattr(module, 'alpha_router') and hasattr(module, 'q_proj'):
-                self.wrap_attention(module)
+            if hasattr(module, 'set_attention_impl'):          # GLADIUS v7 and any module with the hook
+                module.set_attention_impl(self.attention_fn())
+                patched += 1
+            elif hasattr(module, 'alpha_router') and hasattr(module, 'q_proj'):   # legacy HybridAttention
+                self.wrap_attention(module, causal=causal)
                 patched += 1
         
+        if patched == 0:
+            import warnings
+            warnings.warn("GaC Runtime: wrap_model found no attention modules to patch "
+                          "(need set_attention_impl() or q_proj+alpha_router)")
         if patched > 0:
             print(f"GaC Runtime: patched {patched} attention layers")
             print(f"  Substrate: {self.substrate.cuda_name if self.substrate.has_cuda else 'CPU-only'}")
-            print(f"  Sparse threshold: seq_len > {self.sparse_attention_threshold}")
+            print(f"  Sparse threshold: {self.sparse_attention_threshold} "
+                  f"(approximate; used only with allow_approximate=True)")
             print(f"  Triton kernels: {'loaded' if self._triton_matmul else 'not available'}")
         
         # Attach runtime to model for access

@@ -1,60 +1,43 @@
 #!/bin/bash
-# Deploy GaC code to Victus WSL2 and run benchmarks
+# Deploy GaC to a remote Windows host running WSL2, optionally run the cross-substrate benchmark.
 # Usage: bash deploy_victus.sh [benchmark]
+#
+# Configuration (environment variables, no machine-specific values are hard-coded):
+#   GAC_REMOTE_HOST   ssh alias of the Windows host         (default: victus)
+#   GAC_WSL_DISTRO    WSL distro name                       (default: Ubuntu)
+#   GAC_REMOTE_DIR    target directory inside WSL           (default: ~/gac)
+#   GAC_VENV          venv to activate before benchmarking  (default: ~/ml-env/bin/activate)
+set -euo pipefail
 
-set -e
+HOST="${GAC_REMOTE_HOST:-victus}"
+DISTRO="${GAC_WSL_DISTRO:-Ubuntu}"
+REMOTE_DIR="${GAC_REMOTE_DIR:-\$HOME/gac}"
+VENV="${GAC_VENV:-\$HOME/ml-env/bin/activate}"
+GAC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-GAC_DIR="/home/adam/workspace/gladius_v2/gac"
-REMOTE_DIR="/home/ava/gac"
+wsl() { ssh "$HOST" "wsl -d $DISTRO -e bash -c \"$1\""; }
 
-echo "🐉 GPU as Code — Deploying to Victus"
-echo "======================================"
+echo "GPU as Code - deploying to $HOST ($DISTRO)"
+echo "[1/4] Checking connectivity..."
+ssh -o BatchMode=yes -o ConnectTimeout=10 "$HOST" "echo ok" >/dev/null || { echo "Cannot reach $HOST (check ssh config)."; exit 1; }
+echo "[2/4] Checking WSL..."
+wsl "echo wsl-ok" >/dev/null || { echo "WSL distro '$DISTRO' not responding."; exit 1; }
 
-# Check Victus is reachable
-echo "[1/4] Checking Victus connectivity..."
-if ! ssh victus "echo ok" 2>/dev/null; then
-    echo "❌ Cannot reach Victus. Check SSH."
-    exit 1
-fi
-echo "  ✅ Victus reachable"
-
-# Check WSL2
-echo "[2/4] Checking WSL2..."
-WSL_IP=$(ssh victus 'wsl -d Ubuntu -e bash -c "hostname -I"' 2>/dev/null | tr -d '[:space:]')
-if [ -z "$WSL_IP" ]; then
-    echo "❌ WSL2 not responding"
-    exit 1
-fi
-echo "  ✅ WSL2 at $WSL_IP"
-
-# Deploy code
-echo "[3/4] Deploying GaC to Victus WSL2..."
-ssh victus "wsl -d Ubuntu -e bash -c \"mkdir -p $REMOTE_DIR\"" 2>/dev/null
-
-# SCP via ProxyJump
-scp -o ProxyJump=victus "$GAC_DIR/__init__.py" "ava@$WSL_IP:$REMOTE_DIR/" 2>/dev/null || \
-    ssh victus "wsl -d Ubuntu -e bash -c \"cat > $REMOTE_DIR/__init__.py\"" < "$GAC_DIR/__init__.py"
-
-for f in kernels.py kernels_torch.py README.md; do
-    if [ -f "$GAC_DIR/$f" ]; then
-        ssh victus "wsl -d Ubuntu -e bash -c \"cat > $REMOTE_DIR/$f\"" < "$GAC_DIR/$f" 2>/dev/null
-        echo "  📄 $f"
-    fi
+echo "[3/4] Copying files to $REMOTE_DIR ..."
+wsl "mkdir -p $REMOTE_DIR"
+# Ship EVERYTHING the package needs (the old script copied only 4 files, leaving
+# planner/runtime/calibrator/kernels_triton behind).
+for f in "$GAC_DIR"/*.py "$GAC_DIR"/*.md "$GAC_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    ssh "$HOST" "wsl -d $DISTRO -e bash -c \"cat > $REMOTE_DIR/$(basename "$f")\"" < "$f"
+    echo "  $(basename "$f")"
 done
-echo "  ✅ Code deployed"
 
-# Run benchmarks if requested
-if [ "$1" = "benchmark" ]; then
-    echo "[4/4] Running cross-substrate benchmarks..."
-    ssh victus "wsl -d Ubuntu -e bash -c \"cd $REMOTE_DIR && source ~/ml-env/bin/activate && python3 kernels_torch.py\"" 2>&1
+if [ "${1:-}" = "benchmark" ]; then
+    echo "[4/4] Running calibration on the remote GPU..."
+    wsl "cd $REMOTE_DIR && source $VENV && python3 calibrator.py calibration_remote.json"
+    echo "Fetch results with:  scp \$HOST:... or:  ssh $HOST 'wsl -d $DISTRO -e cat $REMOTE_DIR/calibration_remote.json' > calibration_remote.json"
 else
-    echo "[4/4] Skipping benchmarks (run with 'benchmark' arg)"
-    echo ""
-    echo "To run manually:"
-    echo "  ssh victus-wsl"
-    echo "  cd $REMOTE_DIR && source ~/ml-env/bin/activate"
-    echo "  python3 kernels_torch.py"
+    echo "[4/4] Skipping benchmarks (pass 'benchmark' to run calibration)."
 fi
-
-echo ""
-echo "🐉 GaC deployment complete."
+echo "Done."

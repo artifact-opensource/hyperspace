@@ -1,15 +1,15 @@
-# 🧪 HYPERSPACE EXPERIMENT INDEX
-## Autonomous QPU-Tensor Optimization Log
+# Experiment Index
 
-This index tracks the autonomous search for the optimal Tensor Network (TN) configuration for the Hyperspace QPU.
+All results are measured by code in this repository. Regenerate with the listed command.
 
-| Exp ID | Hypothesis | TN Architecture | Target Metric | Status | Result |
-|---------|------------|-----------------|---------------|--------|--------|
-| EXP-001 | MPS Baseline | Matrix Product State | Fidelity/Latency | ⏳ | Pending |
-| EXP-002 | Bond Scaling | MPS ($\chi=32, 64, 128$) | Entanglement Cap | ⏳ | Pending |
-| EXP-003 | MERA-Lite | Multi-scale Entanglement | Depth Efficiency | ⏳ | Pending |
-| EXP-004 | PEPS-Proto | Projected Entangled Pair | 2D Connectivity | ⏳ | Pending |
-| EXP-005 | GaC-Tensors | Tiled-Fused Contractions | TFLOPS/S | ⏳ | Pending |
+| Exp ID | Question | Command | Status |
+|---|---|---|---|
+| EXP-001 | MPS fidelity vs bond dimension (brickwork, Haar, GHZ) | `python -m experiments.mps_validation` | Done; see `resources/Hyperspace_Kernel_Bench.md` |
+| EXP-002 | Transpilation depth expansion on a linear device | `python -m experiments.iron_validation` | Done |
+| EXP-003 | Configuration sweep (chi x precision x circuit kind) | `python -m experiments.robotic_researcher` then `experiments.analyze_results` | Runnable |
+| EXP-004 | MERA / PEPS | n/a | Not implemented |
+| EXP-005 | GaC calibration on a GPU | `python resources/gac/calibrator.py out.json` | Done once (RTX 2050 data committed) |
 
----
-**Current Objective:** Find a TN architecture that is "Plug-and-Play" with GLADIUS Transformers, allowing the transformer to treat the TN as a native high-dimensional attention head.
+Open objective: a tensor-network block that can sit inside GLADIUS as an attention mechanism.
+The differentiable product-state kernel (`prototype/sovereign_transformer.py`) is the first step;
+an entangling, trainable version is future work.

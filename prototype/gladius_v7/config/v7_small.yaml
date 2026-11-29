@@ -1,0 +1,45 @@
+# GLADIUS v7 small: sized so a full training state fits a ~4 GB GPU (batch 4, seq 1024, checkpointing).
+# Check with: python -m prototype.gladius_v7.config config/v7_small.yaml
+model:
+  name: gladius_v7_small
+  vocab_size: 32000
+  d_model: 768
+  n_layers: 12
+  n_heads: 12
+  dim_feedforward: 3072
+  max_seq_len: 1024
+  moe:
+    enabled: true
+    every: 4
+    num_experts: 4
+    capacity_factor: 1.25
+    top_k: 2
+    expert_ffn_dim: 1536
+    aux_loss_weight: 0.01
+  dropout: 0.1
+  attention_dropout: 0.1
+  tie_embeddings: true
+  rope_theta: 10000.0
+data:
+  manifest: ../../data/manifest.json
+  seq_len: 1024
+  batch_size: 4
+  num_workers: 4
+  augment:
+    span_mask_prob: 0.1
+    language_mix_prob: 0.02
+optim:
+  name: AdamW
+  lr: 0.0006
+  weight_decay: 0.01
+  betas:
+  - 0.9
+  - 0.98
+scheduler:
+  name: cosine_annealing_warmup
+  warmup_steps: 1000
+  total_steps: 50000
+precision: fp16
+gradient_checkpointing: true
+seed: 42
+output_dir: runs/v7_small

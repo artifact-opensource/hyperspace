@@ -1,48 +1,73 @@
 ---
-Title: Project Hyperspace API Reference
-Date: 2026-06-08
-Version: 1.0.0
-Status: Technical / Reference
+Title: Hyperspace API Reference
+Version: 2.0.0 (matches code v0.3.0)
 ---
 
 # API Reference
 
-This document provides a detailed mapping of the functions and classes within the Hyperspace kernel.
+Circuits are lists of dicts: `{"gate": "RZ", "qubits": [2], "params": 0.5}` (`params` optional,
+scalar or sequence). Conventions: qubit 0 is the most significant bit; a two-qubit matrix acts on
+`(first, second)` with index `2*first + second` (CX = control first).
 
-## 1. Transpiler Module (`/transpiler`)
+## `prototype.mini_qpu.HyperspaceQPU`
+```python
+HyperspaceQPU(n_qubits, bond_dimension=16, cutoff=1e-12, dtype=np.complex128, device="auto", verbose=False)
+```
+| Method | Description |
+|---|---|
+| `apply_gate(matrix2x2, q)` | Exact single-qubit gate |
+| `apply_two_qubit_gate(matrix4x4, q1, q2)` | Any pair; SVD-truncated; non-adjacent via SWAPs |
+| `apply_op(op)` / `run(circuit)` | 1-/2-qubit named gates (decompose CCX first) |
+| `expectation({site: matrix, ...})` | `<psi|prod O|psi>` exactly (normalised) |
+| `get_expectation_value(matrix, q)` | Single-site expectation (real part) |
+| `overlap(other_qpu)` | `<other|self>` |
+| `sample(shots, seed)` / `sample_bits(...)` | Exact sampling; keys are bitstrings, qubit 0 leftmost |
+| `to_statevector(max_qubits=22)` | Dense vector (small n only) |
+| `norm()`, `bond_dimensions()`, `memory_bytes()` | Diagnostics |
+| attributes | `truncation_error`, `fidelity_estimate`, `max_bond_reached`, `two_qubit_gate_count` |
 
-### `transpiler.core.HyperspaceTranspiler`
-The primary class responsible for converting specifications into executable graphs.
+## `prototype.gates`
+`H, X, Y, Z, S, SDG, T, TDG, SX, SXDG, CX, CZ, SWAP`, `RX/RY/RZ/PHASE/U3(...)`,
+`gate_matrix(name, params)`, `op_params(op)`.
 
-- **`__init__(self, spec_path: str)`**: Initializes the transpiler with a path to the system specification.
-- **`transpile(self) -> Graph`**: The main execution method. Parses the specification and returns a computational graph.
-- **`resolve_topology(self, node: Node) -> List[Edge]`**: Internal method to determine the connectivity of a specific tensor node.
+## `prototype.reference_sim`
+`run_circuit(circuit, n)`, `circuit_unitary(circuit, n)`, `apply_matrix(psi, U, qubits)`,
+`equal_up_to_global_phase(a, b)`.
 
-## 2. Prototype Module (`/prototype`)
+## `prototype.calibration_router`
+* `CalibrationMap(num_qubits, coupling=None, seed=0, ...)`: per-qubit/edge error rates
+  (**simulated** unless loaded with `from_dict`/`load`), `update_calibration()`, `save/load`.
+* `linear_coupling(n)`, `ring_coupling(n)`, `grid_coupling(r, c)`.
+* `CalibrationAwareRouter(cal).find_cleanest_path(a, b) -> (path | None, cost)`; `exp(-cost)` is
+  the success probability of a CX chain along the path.
 
-The prototype contains the implementation of the tensor networks.
+## `transpiler.core`
+```python
+t = HyperspaceTranspiler(cal_map=None, optimization_level=2)
+res = t.transpile(circuit, n_qubits=None, coupling=None, initial_layout=None)
+res.circuit, res.final_layout, res.n_swaps, res.depth_before, res.depth_after,
+res.depth_expansion, res.counts_after, res.estimated_success_probability
+decompose(circuit)           # pass 1 only
+optimize(circuit)            # pass 3 only (basis-gate input)
+circuit_depth(circuit), gate_counts(circuit)
+```
+Global phase is ignored. Unsupported gates raise `ValueError`.
 
-### `prototype.kernel.TensorNetwork`
-The base class for all high-dimensional networks.
+## `prototype.quantum_features` / `prototype.sovereign_transformer`
+`fidelity_kernel_closed_form(A, B)`, `mps_fidelity_kernel(A, B, entangle=False)`,
+`QuantumKernelAttention(d_model, n_heads, n_qubits, causal=True, temperature=1.0)`,
+`HyperspaceTransformerBlock(...)` (torch).
 
-- **`__init__(self, dimensions: Tuple[int, ...])`**: Sets the dimensionality of the network.
-- **`apply_operator(self, operator: Operator)`**: Applies a mathematical operator to the current state of the network.
-- **`get_state(self) -> Tensor`**: Returns the current state of the network as a tensor.
+## `prototype.gladius_v7`
+`config.load_config(path)`, `config.count_parameters(cfg)`,
+`config.estimate_training_memory_gb(cfg, batch, seq)`; `model.gladius_v7.GLADIUSv7(cfg)`
+(`forward(input_ids, labels=None)` returns `logits, hidden, aux_loss[, lm_loss, loss]`).
 
-## 3. Experimental Framework (`/experiments`)
+## `experiments`
+`benchmarks.bench_config(kind, n, depth, chi, dtype, cutoff, seed)`, `mps_validation`,
+`iron_validation`, `robotic_researcher.RoboticResearcher`, `analyze_results`;
+`autodeduce.engine.AutoDeductiveEngine(...).search(n_trials)`.
 
-The experiments module provides utilities for running and logging simulations.
-
-### `experiments.runner.SimulationRunner`
-Handles the lifecycle of a Hyperspace simulation.
-
-- **`run(self, config: Config)`**: Executes a simulation based on the provided configuration.
-- **`log_metrics(self, metrics: Dict)`**: Records performance and convergence data to the experiment logs.
-
-## 4. Resource Management (`/resources`)
-
-The resources module manages the loading of external topologies and constants.
-
-### `resources.loader.ResourceLoader`
-- **`load_topology(self, name: str) -> Topology`**: Fetches a pre-defined topology from the resource library.
-- **`load_constants(self) -> Constants`**: Loads the global mathematical constants required for precise computation.
+## `resources/gac`
+See `resources/gac/README.md`: `GaCRuntime(calibration=..., allow_approximate=False)`,
+`Calibrator.calibrate()/thresholds()/route()`, `ACAPlanner(calibration).plan(op, n)`.

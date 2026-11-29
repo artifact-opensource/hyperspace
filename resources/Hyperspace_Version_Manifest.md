@@ -1,30 +1,33 @@
 ---
 title: Hyperspace Version Manifest
-version: 0.2
+version: 0.3
 category: Versioning
-date: 2026-06-08
 ---
 
 # Hyperspace Version Manifest
 
-## v0.1: Static Kernel
-**Status:** Legacy / Baseline
-**Characteristics:**
-- **Static Routing:** Tensors followed a hard-coded contraction path.
-- **Fixed Bond Dimensions:** No dynamic adjustment of $\chi$ based on input complexity.
-- **CPU-Only:** No hardware-aware routing.
-- **Stability:** High, but inefficient.
+## v0.1: Static kernel (legacy)
+Hard-coded contraction path, fixed bond dimension, no routing.
 
-## v0.2: Calibration-Aware Kernel
-**Status:** Current Production (Experimental)
-**Characteristics:**
-- **Dynamic Routing:** Implementation of the `CalibrationAwareRouter` using Dijkstra's algorithm on noise.
-- **Hardware Agnostic:** Ability to seamlessly switch between CPU-fallback and GPU-accelerated paths via the `CalibrationMap`.
-- **Adaptive Depth:** Support for the 127-gate 'Iron Gap' architecture.
-- **Stability:** Moderate; depends on the accuracy of the noise sampling.
+## v0.2: Scaffold
+Introduced the `CalibrationMap` / `CalibrationAwareRouter` / transpiler interfaces. In this
+version the MPS kernel had single-qubit gates only, expectation values ignored the operator, the
+transpiler renamed gates without decomposing them, the router ran on a linear chain (one possible
+path) with random noise, and several experiment "scores" were random numbers. Documentation
+described capabilities that were not implemented.
 
-## v0.3: Autonomous Hyperspace (Roadmap)
-**Planned Characteristics:**
-- **Self-Optimizing Bonds:** Automatic adjustment of bond dimensions during inference.
-- **Direct-to-Iron:** Bypassing standard CUDA abstractions for raw hardware probes.
-- **Zero-Noise Target:** Implementation of error-correction codes within the tensor network.
+## v0.3.0: Verified kernel (current)
+* MPS QPU with two-qubit gates, SVD truncation, canonical form, exact observables and sampling.
+* Transpiler with real decomposition, SWAP routing on arbitrary coupling graphs, gate folding.
+* Router works on general graphs; noise is simulated (seeded) unless real data is loaded.
+* Measured experiments; fabricated metrics removed.
+* GaC thresholds derived from calibration; causal and mask semantics unified; Triton import fixed.
+* GLADIUS v7 architecture corrected; parameter and memory estimator added.
+* Test suite validating the kernel and transpiler against an exact simulator.
+
+## Roadmap (not implemented)
+* Differentiable entangling attention (needs autograd through the MPS contraction).
+* PEPS / MERA.
+* Real device calibration ingestion from a provider API.
+* Training script, data pipeline and published loss curves for GLADIUS v7.
+* GPU (CuPy) coverage in CI.

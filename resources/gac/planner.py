@@ -2,9 +2,10 @@
 GPU as Code — Execution Synthesis Layer
 ACA Planner: maps computational intent to optimal substrate.
 
-This is the brain of GaC — it decides whether an operation runs on
-CPU, GPU, or distributed, based on available resources and operation
-characteristics.
+It decides where an operation runs and with which algorithm. Decisions come from
+MEASUREMENTS when a Calibrator (or calibration JSON) is supplied; without one
+it falls back to conservative, exact defaults (BLAS / cuBLAS / dense or flash
+attention) and never picks an approximate or unmeasured algorithm on its own.
 """
 
 import time
@@ -77,10 +78,24 @@ class ACAPlanner:
     This is the 'Intent Layer' from the GaC paper.
     """
     
-    def __init__(self):
+    def __init__(self, calibration=None):
+        """
+        calibration: a Calibrator, a path to a calibration JSON, or None.
+        """
         self.substrates: Dict[str, SubstrateProfile] = {}
         self.history: List[Dict] = []
+        self.calibration = None
+        self.thresholds: Dict = {}
         self._detect_substrates()
+        if isinstance(calibration, (str, os.PathLike)):
+            try:
+                from .calibrator import Calibrator
+            except ImportError:  # run as a script
+                from calibrator import Calibrator
+            calibration = Calibrator.load(str(calibration))
+        if calibration is not None:
+            self.calibration = calibration
+            self.thresholds = calibration.thresholds()
     
     def _detect_substrates(self):
         """Auto-detect available compute substrates."""
@@ -144,98 +159,72 @@ class ACAPlanner:
         }
         return profiles.get(op_name, OperationProfile(name=op_name))
     
-    def plan(self, op_name: str, n: int, d: int = 64) -> ExecutionPlan:
+    def plan(self, op_name: str, n: int, d: int = 64, allow_approximate: bool = False) -> ExecutionPlan:
         """
-        Plan the execution of an operation.
-        
-        Decision logic:
-        1. If operation fits in GPU VRAM and is data-parallel → CUDA
-        2. If operation is algorithmically reducible → use reduced algorithm on best substrate
-        3. If operation exceeds single-node memory → DISTRIBUTED
-        4. Default → CPU with algorithmic optimization
+        Plan one operation.
+
+        With calibration: the substrate/algorithm is the measured winner for this
+        size (Calibrator.route), restricted to substrates that exist on THIS machine.
+        Without calibration: exact defaults only.
+
+        Approximate algorithms (block-sparse attention) are used only if
+        allow_approximate=True AND the calibration says sparse beats the exact
+        paths for this size, or exact attention would not fit in memory.
         """
-        op = self.profile_operation(op_name, n, d)
-        memory_mb = op.memory_bytes / 1e6
-        
-        # Check if we have CUDA
         has_cuda = 'cuda' in self.substrates
         cuda_mem_mb = self.substrates['cuda'].memory_gb * 1024 if has_cuda else 0
-        
-        # Decision tree
+        prof_name = 'attention_dense' if op_name.startswith('attention') else op_name
+        op = self.profile_operation(prof_name, n, d)
+        memory_mb = op.memory_bytes / 1e6
+        measured = None
+        if self.calibration is not None:
+            kind = 'matmul' if op_name == 'matmul' else 'attention' if op_name.startswith('attention') else None
+            if kind:
+                measured = self.calibration.route(kind, n)
+                if measured['substrate'] == 'cuda' and not has_cuda:
+                    measured = None  # calibration was taken on a different machine
+
+        def est(default_ms: float) -> float:
+            return measured['est_ms'] if measured and measured['est_ms'] > 0 else default_ms
+
         if op_name == 'matmul':
-            if n <= 64:
-                # Small — just use BLAS, overhead of anything else isn't worth it
-                return ExecutionPlan(
-                    operation=op_name,
-                    substrate=Substrate.CPU,
-                    estimated_time_ms=0.1,
-                    estimated_memory_mb=memory_mb,
-                    algorithm='blas',
-                    notes='Small matrix — BLAS optimal'
-                )
-            elif n >= 2048 and not has_cuda:
-                # Large on CPU — Strassen's algorithmic advantage kicks in
-                return ExecutionPlan(
-                    operation=op_name,
-                    substrate=Substrate.CPU,
-                    estimated_time_ms=n**2.807 / 1e7,  # rough estimate
-                    estimated_memory_mb=memory_mb * 2,  # Strassen needs temp buffers
-                    algorithm='strassen',
-                    notes=f'O(n^2.807) beats O(n³) at n={n}'
-                )
-            elif has_cuda and memory_mb < cuda_mem_mb * 0.8:
-                # Estimate ~5 TFLOPS for RTX 2050 FP32
-                est_tflops = 5.0 if self.substrates['cuda'].flops_fp32 == 0 else self.substrates['cuda'].flops_fp32 / 1000
-                return ExecutionPlan(
-                    operation=op_name,
-                    substrate=Substrate.CUDA,
-                    estimated_time_ms=op.flops / (est_tflops * 1e9),
-                    estimated_memory_mb=memory_mb,
-                    algorithm='cublas',
-                    notes='Fits in VRAM — CUDA optimal'
-                )
-            else:
-                return ExecutionPlan(
-                    operation=op_name,
-                    substrate=Substrate.CPU,
-                    estimated_time_ms=n**3 / 1e8,
-                    estimated_memory_mb=memory_mb,
-                    algorithm='tiled',
-                    notes='Cache-tiled for CPU'
-                )
-        
-        elif op_name.startswith('attention'):
-            # Attention: sparse is ALWAYS better above ~256 tokens
-            if n > 256:
-                substrate = Substrate.CUDA if has_cuda and memory_mb < cuda_mem_mb * 0.8 else Substrate.CPU
-                return ExecutionPlan(
-                    operation=op_name,
-                    substrate=substrate,
-                    estimated_time_ms=n * 4 * 32 * d / 1e7,
-                    estimated_memory_mb=memory_mb * 0.3,  # sparse uses less memory
-                    algorithm='block_sparse',
-                    notes=f'Block-sparse O(n*k*bs) vs dense O(n²) — {n//32}x fewer blocks'
-                )
-            else:
-                substrate = Substrate.CUDA if has_cuda else Substrate.CPU
-                return ExecutionPlan(
-                    operation=op_name,
-                    substrate=substrate,
-                    estimated_time_ms=n * n * d / 1e8,
-                    estimated_memory_mb=memory_mb,
-                    algorithm='flash_tiled',
-                    notes='Short sequence — flash-style tiled attention'
-                )
-        
-        # Default
-        return ExecutionPlan(
-            operation=op_name,
-            substrate=Substrate.CUDA if has_cuda else Substrate.CPU,
-            estimated_time_ms=op.flops / 1e8,
-            estimated_memory_mb=memory_mb,
-            algorithm='default',
-        )
-    
+            if measured:
+                sub = Substrate.CUDA if measured['substrate'] == 'cuda' else Substrate.CPU
+                algo = {'cublas': 'cublas', 'blas': 'blas', 'strassen': 'strassen'}.get(measured['algorithm'], 'blas')
+                return ExecutionPlan(op_name, sub, est(op.flops / 5e9), memory_mb, algo,
+                                     notes='Measured winner from calibration')
+            if has_cuda and n >= 128 and memory_mb < cuda_mem_mb * 0.8:
+                return ExecutionPlan(op_name, Substrate.CUDA, op.flops / 5e9, memory_mb, 'cublas',
+                                     notes='Uncalibrated default: cuBLAS for n>=128 that fits in VRAM')
+            return ExecutionPlan(op_name, Substrate.CPU, op.flops / 1e10, memory_mb, 'blas',
+                                 notes='Uncalibrated default: BLAS (Strassen is only used if calibration measured it faster)')
+
+        if op_name.startswith('attention'):
+            dense_fits = (not has_cuda) or memory_mb < cuda_mem_mb * 0.8
+            sparse_thr = self.thresholds.get('sparse_attention_threshold') if self.thresholds else None
+            use_sparse = (allow_approximate and (
+                (sparse_thr is not None and n >= sparse_thr) or (has_cuda and not dense_fits)))
+            if use_sparse:
+                sub = Substrate.CUDA if has_cuda and not dense_fits else Substrate.CPU
+                return ExecutionPlan(op_name, sub, est(n * 4 * 32 * d / 1e7), memory_mb * 0.3, 'block_sparse',
+                                     notes='APPROXIMATE: calibration/memory justifies sparse; verify output quality')
+            if measured:
+                sub = Substrate.CUDA if measured['substrate'] == 'cuda' else Substrate.CPU
+                algo = measured['algorithm']
+                if algo == 'block_sparse':        # measured fastest but approximate: stay exact
+                    algo = 'dense'
+                return ExecutionPlan(op_name, sub, est(op.flops / 1e9), memory_mb, algo,
+                                     notes='Measured winner from calibration (exact algorithm)')
+            if has_cuda and dense_fits:
+                return ExecutionPlan(op_name, Substrate.CUDA, op.flops / 5e9, memory_mb, 'dense',
+                                     notes='Uncalibrated default: exact attention on GPU')
+            return ExecutionPlan(op_name, Substrate.CUDA if has_cuda else Substrate.CPU, op.flops / 1e10,
+                                 min(memory_mb, 3 * n * d * 4 / 1e6), 'flash_tiled',
+                                 notes='Exact tiled attention: O(n) memory when the n x n matrix does not fit')
+
+        return ExecutionPlan(op_name, Substrate.CUDA if has_cuda else Substrate.CPU,
+                             op.flops / 1e9, memory_mb, 'default')
+
     def report(self):
         """Print substrate detection report."""
         print("=" * 60)
@@ -248,38 +237,35 @@ class ACAPlanner:
                 print(f"    Memory: {profile.memory_gb:.1f} GB")
         print()
     
-    def plan_training(self, model_params: int, batch_size: int, seq_len: int, d_model: int):
+    def plan_training(self, model_params: int, batch_size: int, seq_len: int, d_model: int,
+                      n_layers: int = 6, n_heads: int = 8, ffn_dim: Optional[int] = None):
         """
-        Plan a full training step — forward + backward.
-        This is the 'Intent Layer': "Train this model."
+        Rough FORWARD-pass plan (backward is ~2x forward). Estimates are coarse:
+        per-head attention time is scaled linearly by batch*heads, which has not
+        been validated against measurements.
         """
+        ffn_dim = ffn_dim or 4 * d_model
+        tokens = batch_size * seq_len
         plans = []
-        
-        # Forward pass operations
-        n_layers = 6  # GLADIUS Seed
         for layer in range(n_layers):
-            # Attention
-            attn_plan = self.plan('attention_dense', seq_len, d_model)
-            plans.append(('attention', layer, attn_plan))
-            
-            # FFN (2 matmuls per layer)
-            ffn_plan = self.plan('matmul', d_model)
-            plans.append(('ffn', layer, ffn_plan))
-        
+            attn = self.plan('attention_dense', seq_len, d_model // n_heads)
+            attn.estimated_time_ms *= batch_size * n_heads
+            plans.append(('attention', layer, attn))
+            ffn = self.plan('matmul', d_model)
+            ffn.estimated_time_ms = (2 * 2 * tokens * d_model * ffn_dim) / 5e9   # two matmuls, 5 GFLOP/ms
+            plans.append(('ffn', layer, ffn))
         total_time = sum(p[2].estimated_time_ms for p in plans)
-        total_memory = sum(p[2].estimated_memory_mb for p in plans)
-        
-        print(f"\nTraining Plan: {model_params/1e6:.1f}M params, batch={batch_size}, seq={seq_len}")
-        print(f"  Total ops: {len(plans)}")
-        print(f"  Est. time per step: {total_time:.1f}ms")
-        print(f"  Est. memory: {total_memory:.1f}MB")
-        print(f"  Substrates used: {set(p[2].substrate.value for p in plans)}")
-        
+        peak_mem = max(p[2].estimated_memory_mb for p in plans) * batch_size * n_heads
+        print(f"\nTraining plan (forward only, rough): {model_params/1e6:.1f}M params, batch={batch_size}, seq={seq_len}")
+        print(f"  Layers: {n_layers}, heads: {n_heads}, ops: {len(plans)}")
+        print(f"  Est. forward time: {total_time:.1f} ms | peak attention working set ~ {peak_mem:.0f} MB")
+        print(f"  Substrates used: {sorted(set(p[2].substrate.value for p in plans))}")
         return plans
 
 
 if __name__ == "__main__":
-    planner = ACAPlanner()
+    import sys
+    planner = ACAPlanner(sys.argv[1] if len(sys.argv) > 1 else None)   # optional calibration JSON
     planner.report()
     
     # Plan various operations
@@ -311,5 +297,7 @@ if __name__ == "__main__":
         model_params=6.9e6,
         batch_size=16,
         seq_len=512,
-        d_model=192
+        d_model=192,
+        n_layers=6,
+        n_heads=6,
     )

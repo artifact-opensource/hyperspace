@@ -1,13 +1,12 @@
-# 📅 RESEARCH SCHEDULE & LOG
-## Autonomous QPU-Tensor Optimization
+# Research Schedule & Log
 
-| Exp ID | Status | Start Time | End Time | Outcome | Log File |
-|--------|--------|------------|----------|---------|----------|
-| EXP-001| 🏃 RUNNING | 2026-06-08 05:30 | TBD | Pending | /home/adam/hyperspace/experiments/logs/EXP-001.log |
-| EXP-002| ⏳ QUEUED | TBD | TBD | Pending | - |
-| EXP-003| ⏳ QUEUED | TBD | TBD | Pending | - |
-| EXP-004| ⏳ QUEUED | TBD | TBD | Pending | - |
-| EXP-005| ⏳ QUEUED | TBD | TBD | Pending | - |
+Earlier entries (EXP-001 "running", EXP-002..005 "queued") referred to runs whose metrics were
+synthetic and to log paths on a specific machine; they have been cleared.
 
----
-**Operational Note:** Robotic Researcher is configured for sequential execution. EXP-002 will trigger automatically upon the successful commit of EXP-001 results.
+| Exp ID | Status | Output |
+|---|---|---|
+| EXP-001 | Done | `experiments/results/mps_validation.json` (generated; git-ignored) |
+| EXP-002 | Done | printed by `python -m experiments.iron_validation` |
+| EXP-003 | Not scheduled | `experiments/results/*.json` |
+
+Logs go to `experiments/logs/` (override with `HYPERSPACE_LOGS_DIR`).

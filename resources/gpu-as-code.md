@@ -96,6 +96,8 @@ This is not an edge case. It is a *theorem*: for any problem where a lower-compl
 
 *Proof.* By definition of little-o, lim(g(n)/f(n)) → 0 as n → ∞. The execution time of A₁ is c₁·f(n)/T₁ and of A₂ is c₂·g(n)/T₂. The ratio c₂·g(n)·T₁/(c₁·f(n)·T₂) → 0, so A₂ eventually dominates. ∎
 
+> **Empirical note (added v0.3.0).** Theorem 1 is an asymptotic statement: it guarantees that a crossover size n₀ exists, not where it is. The constants c₁, c₂ and the throughput ratio T₁/T₂ decide n₀, and n₀ can be far beyond practical sizes. On the one GPU calibrated in this repository (RTX 2050; `resources/gac/calibration_rtx2050.json`), dense CUDA attention beat CPU block-sparse attention at every measured length up to n = 2048 (about 1 ms versus 6.7 ms at 2048). Block-sparse attention is also an approximation of dense attention, so a speedup must be reported together with its error. See `resources/gac/README.md` for the measured tables.
+
 The practical implication: investing in better *algorithms* yields returns that compound without hardware constraints, while investing in better *hardware* yields returns that plateau at physical limits.
 
 ## III. Data Compression as Computational Acceleration
@@ -266,7 +268,7 @@ The GPU-as-Code thesis, the ARM topology, and Artifact Virtual's GLADIUS archite
 
 The equation is: **better algorithms × smarter compression × distributed synthesis > more hardware**.
 
-This is not aspirational. It is mathematical. Theorem 1 proves it. CUDA Agent demonstrates it. STATIC instantiates it. The question is not whether GPU-as-Code is possible, but how quickly the ecosystem reorganizes around this truth.
+This is a hypothesis with a mathematical backbone, not yet a measured result on our hardware: Theorem 1 guarantees a crossover exists, and calibration (`resources/gac/calibrator.py`) is how we find out where it is. CUDA Agent and STATIC are cited as related work. The question is not whether GPU-as-Code is possible, but how quickly the ecosystem reorganizes around this truth.
 
 ## VII. Conclusion
 

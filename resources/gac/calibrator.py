@@ -18,13 +18,19 @@ Usage:
     # → {'substrate': 'cuda', 'algorithm': 'cublas', 'est_ms': 0.60}
 """
 
-import torch
-import torch.nn.functional as F
+try:  # torch is only needed to RUN calibration; loading/routing from JSON works without it
+    import torch
+    import torch.nn.functional as F
+except ImportError:  # pragma: no cover
+    torch = None
+    F = None
 import time
 import json
 import math
 from typing import Dict, Optional, Tuple, List
 from dataclasses import dataclass, asdict
+
+NEVER_CROSS = 999999  # RoutingRule.size_threshold sentinel: the 'fast' path wins at every size
 
 
 @dataclass
@@ -62,7 +68,7 @@ class Calibrator:
     def __init__(self):
         self.results: List[BenchmarkResult] = []
         self.rules: Dict[str, RoutingRule] = {}
-        self.has_cuda = torch.cuda.is_available()
+        self.has_cuda = torch is not None and torch.cuda.is_available()
         self.device_name = ""
         if self.has_cuda:
             self.device_name = torch.cuda.get_device_properties(0).name
@@ -75,6 +81,8 @@ class Calibrator:
         At sizes: 64, 128, 256, 512, 1024, 2048
         On substrates: cpu, cuda (if available)
         """
+        if torch is None:
+            raise RuntimeError("PyTorch is required to run calibration (loading a saved calibration does not need it)")
         if sizes is None:
             sizes = [64, 128, 256, 512, 1024, 2048]
         
@@ -101,6 +109,15 @@ class Calibrator:
                 ))
                 print(f"  matmul {n}x{n} on {device}: {t*1000:.3f}ms")
         
+        # Strassen (NumPy, CPU): measured so the planner never has to guess its crossover
+        print("\nCalibrating Strassen (CPU)...")
+        for n in [s_ for s_ in sizes if s_ >= 256]:
+            t = self._bench_strassen(n)
+            self.results.append(BenchmarkResult(
+                operation='matmul_strassen', size=n, substrate='cpu',
+                algorithm='strassen', time_ms=t * 1000, memory_mb=n * n * 4 * 3 / 1e6))
+            print(f"  strassen {n}x{n} on cpu: {t*1000:.3f}ms")
+
         # Dense attention
         print("\nCalibrating dense attention...")
         for n in sizes:
@@ -137,6 +154,18 @@ class Calibrator:
                 ))
                 print(f"  flash_attn {n} on {device}: {t*1000:.3f}ms")
         
+        # PyTorch's fused SDPA kernel: the path the runtime actually uses for 'flash'
+        print("\nCalibrating torch SDPA attention...")
+        for n in sizes:
+            for device in devices:
+                t = self._bench_sdpa_attn(n, device, warmup, runs)
+                self.results.append(BenchmarkResult(
+                    operation='attention_sdpa', size=n, substrate=device,
+                    algorithm='sdpa', time_ms=t * 1000,
+                    memory_mb=3 * n * 64 * 4 / 1e6
+                ))
+                print(f"  sdpa_attn {n} on {device}: {t*1000:.3f}ms")
+
         # Derive routing rules from measurements
         self._derive_rules()
         print(f"\nCalibration complete. {len(self.results)} measurements, {len(self.rules)} routing rules.")
@@ -213,7 +242,7 @@ class Calibrator:
         for r in self.results:
             if r.size == n:
                 # Check if this operation matches
-                if operation == 'matmul' and r.operation == 'matmul':
+                if operation == 'matmul' and r.operation in ('matmul', 'matmul_strassen'):
                     if r.time_ms < best_time:
                         best = r
                         best_time = r.time_ms
@@ -232,7 +261,9 @@ class Calibrator:
         # Interpolate from nearest sizes
         if operation in self.rules:
             rule = self.rules[operation]
-            if n >= rule.size_threshold:
+            # NEVER_CROSS means "fast_* wins everywhere" (it used to fall into the else branch,
+            # i.e. it returned the SLOWER path for every size that was not measured exactly).
+            if rule.size_threshold >= NEVER_CROSS or n >= rule.size_threshold:
                 return {
                     'substrate': rule.fast_substrate,
                     'algorithm': rule.fast_algorithm,
@@ -252,6 +283,34 @@ class Calibrator:
             'est_ms': -1,
         }
     
+    def thresholds(self) -> Dict:
+        """
+        Switch points DERIVED FROM MEASUREMENTS (None = never switch / not measured).
+
+          gpu_matmul_threshold        use CUDA for matmul when n >= this
+          sparse_attention_threshold  use block-sparse attention when n >= this
+          strassen_threshold          use Strassen on CPU when n >= this
+          attention_default           the winning dense/flash path when sparse never wins
+        """
+        t: Dict = {'gpu_matmul_threshold': None, 'sparse_attention_threshold': None,
+                   'sparse_attention_substrate': None, 'strassen_threshold': None,
+                   'attention_default': None}
+        r = self.rules.get('matmul')
+        if r and r.fast_substrate == 'cuda' and r.size_threshold < NEVER_CROSS:
+            t['gpu_matmul_threshold'] = r.size_threshold
+        r = self.rules.get('attention')
+        if r:
+            if r.fast_algorithm == 'block_sparse' and r.size_threshold < NEVER_CROSS:
+                t['sparse_attention_threshold'] = r.size_threshold
+                t['sparse_attention_substrate'] = r.fast_substrate
+            else:
+                t['attention_default'] = {'substrate': r.fast_substrate, 'algorithm': r.fast_algorithm}
+        blas = {x.size: x.time_ms for x in self.results if x.operation == 'matmul' and x.substrate == 'cpu'}
+        stra = {x.size: x.time_ms for x in self.results if x.operation == 'matmul_strassen'}
+        wins = sorted(n for n in stra if n in blas and stra[n] < blas[n])
+        t['strassen_threshold'] = wins[0] if wins else None
+        return t
+
     def save(self, path: str):
         """Save calibration to JSON."""
         data = {
@@ -271,6 +330,7 @@ class Calibrator:
         with open(path) as f:
             data = json.load(f)
         cal.device_name = data['device']
+        cal.has_cuda = bool(data.get('has_cuda', cal.has_cuda))
         cal.results = [BenchmarkResult(**r) for r in data['results']]
         cal.rules = {k: RoutingRule(**v) for k, v in data['rules'].items()}
         return cal
@@ -303,9 +363,13 @@ class Calibrator:
         if self.rules:
             lines.extend(["", "  Routing Rules:"])
             for name, rule in self.rules.items():
-                lines.append(f"    {name}: n<{rule.size_threshold} → {rule.slow_substrate}/{rule.slow_algorithm}"
-                           f" | n≥{rule.size_threshold} → {rule.fast_substrate}/{rule.fast_algorithm}"
-                           f" ({rule.crossover_speedup:.1f}x)")
+                if rule.size_threshold >= NEVER_CROSS:
+                    lines.append(f"    {name}: ALWAYS {rule.fast_substrate}/{rule.fast_algorithm} "
+                               f"(no crossover to {rule.slow_substrate}/{rule.slow_algorithm} in the measured range)")
+                else:
+                    lines.append(f"    {name}: n<{rule.size_threshold} → {rule.slow_substrate}/{rule.slow_algorithm}"
+                               f" | n≥{rule.size_threshold} → {rule.fast_substrate}/{rule.fast_algorithm}"
+                               f" ({rule.crossover_speedup:.1f}x)")
         
         return "\n".join(lines)
     
@@ -358,6 +422,36 @@ class Calibrator:
             torch.cuda.synchronize()
         return (time.perf_counter() - t0) / runs
     
+    def _bench_sdpa_attn(self, n, device, warmup=5, runs=20, d=64):
+        Q = torch.randn(1, 1, n, d, device=device)
+        K = torch.randn(1, 1, n, d, device=device)
+        V = torch.randn(1, 1, n, d, device=device)
+        for _ in range(warmup):
+            _ = F.scaled_dot_product_attention(Q, K, V)
+        if device == 'cuda':
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        for _ in range(runs):
+            _ = F.scaled_dot_product_attention(Q, K, V)
+        if device == 'cuda':
+            torch.cuda.synchronize()
+        return (time.perf_counter() - t0) / runs
+
+    @staticmethod
+    def _bench_strassen(n, runs=3, base=256):
+        import numpy as np
+        try:
+            from .kernels import matmul_strassen
+        except ImportError:
+            from kernels import matmul_strassen
+        A = np.random.rand(n, n).astype('float32')
+        B = np.random.rand(n, n).astype('float32')
+        matmul_strassen(A, B, base)
+        t0 = time.perf_counter()
+        for _ in range(runs):
+            matmul_strassen(A, B, base)
+        return (time.perf_counter() - t0) / runs
+
     def _bench_flash_attn(self, n, device, warmup=5, runs=20, d=64):
         Q = torch.randn(n, d, device=device)
         K = torch.randn(n, d, device=device)
@@ -388,6 +482,7 @@ class Calibrator:
         block_scores = Q_means @ K_means.T * scale
         tk = min(top_k, n_blocks)
         _, top_idx = block_scores.topk(tk, dim=-1)
+        top_idx = top_idx.tolist()   # one host sync, not one per block
         
         output = torch.zeros_like(Q)
         for qi in range(n_blocks):
@@ -434,4 +529,6 @@ if __name__ == "__main__":
     cal.calibrate()
     print()
     print(cal.report())
-    cal.save('/tmp/gac_calibration.json')
+    import sys
+    cal.save(sys.argv[1] if len(sys.argv) > 1 else 'calibration.json')
+    print("thresholds:", cal.thresholds())

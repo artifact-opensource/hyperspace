@@ -1,0 +1,5 @@
+# GaC runtime/calibrator, quantum-kernel attention and GLADIUS v7
+-r requirements.txt
+torch>=2.1
+# optional: triton>=2.1   (custom kernels, Linux + CUDA; opt-in via GaCRuntime(use_triton=True))
+# optional: cupy-cuda12x   (GPU backend for the MPS kernel)

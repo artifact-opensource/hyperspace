@@ -1,75 +1,77 @@
-# GPU as Code — Implementation
+# GPU as Code (GaC) - Implementation
 
-## The Thesis
-The GPU is a computational strategy, not a physical necessity. Every GPU hardware feature
-has a software equivalent. If the GPU is code, then any sufficiently sophisticated code can be a GPU.
+## The thesis, stated so it can be tested
+Many GPU techniques are algorithms (tiling, online softmax, sparsity, quantisation) and can be
+implemented in software on any substrate. The practical question is **where the crossover is on
+a given machine**, so GaC measures it instead of assuming it (`calibrator.py`).
 
-## Architecture: Algorithmic Compute Abstraction (ACA)
+Theorem 1 in the paper (an asymptotically cheaper algorithm eventually beats a faster constant
+factor) is true but says nothing about *when*. On the one GPU we have calibrated (RTX 2050), the
+crossover for block-sparse CPU attention versus dense GPU attention is **not reached up to
+n = 2048** (see below). The thesis therefore remains an open, measurable question here, not a
+confirmed result.
 
+## Architecture
 ```
-Intent Layer          → "Train GLADIUS to convergence"
-Planner               → Resource graph, cost model, scheduling
-Algorithmic Layer     → Complexity reduction, compression, sparsity
-Execution Synthesis   → Map to substrates (GPU/CPU/distributed/hybrid)
-Substrate (ARM L1)    → Physical hardware (Dragonfly + Victus)
+Intent layer      "run attention for this model"
+Planner           planner.py   - calibration-driven substrate/algorithm choice
+Algorithms        kernels*.py  - tiled/Strassen matmul, online softmax, block-sparse attention, quantisation
+Runtime           runtime.py   - substrate-aware ops, model wrapping hook
+Calibrator        calibrator.py- measures every candidate, derives thresholds (JSON)
 ```
 
-## Implementation Plan
-
-### Phase 1: Kernel Primitives
-Build the foundational software-GPU primitives:
-- [ ] `matmul_tiled` — cache-tiled matrix multiplication (CPU SIMD)
-- [ ] `matmul_strassen` — Strassen's O(n^2.807) implementation
-- [ ] `softmax_fused` — fused softmax with online normalization
-- [ ] `attention_sparse` — sparse attention via algebraic reformulation
-- [ ] `compress_forward` — compression-integrated forward pass
-
-### Phase 2: Execution Synthesis
-- [ ] Substrate detector (enumerate available compute: CPU cores, GPU VRAM, remote nodes)
-- [ ] Cost model (latency prediction per substrate per operation)
-- [ ] Kernel selector (choose best implementation per operation per substrate)
-
-### Phase 3: Distributed Primitives
-- [ ] Worker daemon (Dragonfly ↔ Victus task dispatch)
-- [ ] Gradient compression (signSGD, top-k)
-- [ ] Async AllReduce across nodes
-
-### Phase 4: GLADIUS Integration
-- [ ] Replace PyTorch autograd ops with ACA equivalents
-- [ ] Train GLADIUS on ACA stack (CPU path vs GPU path vs hybrid)
-- [ ] Benchmark against pure PyTorch GPU training
-
-## Files
-
+## Files and honest status
 | File | Purpose | Status |
 |------|---------|--------|
-| `kernels.py` | NumPy ACA primitives (CPU-only) | ✅ Benchmarked |
-| `kernels_torch.py` | PyTorch cross-substrate (CPU/CUDA) | ✅ Ready for Victus |
-| `kernels_triton.py` | Custom Triton CUDA kernels | ✅ Ready for Victus |
-| `planner.py` | ACA Execution Synthesis | ✅ Working on Dragonfly |
-| `deploy_victus.sh` | SCP deploy + benchmark runner | ✅ Ready |
+| `kernels.py` | NumPy primitives | Tested (`tests/test_gac.py`); causal/diagonal-aware sparse attention, real bit packing, true online softmax |
+| `kernels_torch.py` | PyTorch cross-substrate kernels | Written, not covered by automated tests |
+| `kernels_triton.py` | Triton CUDA kernels | Written, **uncalibrated**, opt-in (`GaCRuntime(use_triton=True)`) |
+| `calibrator.py` | Measurement -> routing rules | Routing/threshold logic tested against the committed RTX 2050 data; benchmarks need torch |
+| `planner.py` | Planning | Tested; exact algorithms only unless `allow_approximate=True` and calibration supports it |
+| `runtime.py` | Runtime ops + `wrap_model` | Algorithms validated through NumPy twins; torch paths have tests that run when torch is installed |
+| `deploy_victus.sh` | Remote deploy / calibration | Parametrised by env vars |
 
-## Benchmark Results (Dragonfly, CPU-only, Day 23)
+## Measured results
 
-**Block-sparse attention: 5.77x faster than dense at 1024 seq len**
+### RTX 2050 calibration (`calibration_rtx2050.json`, single head, d=64, fp32, unbatched)
+| n | CUDA dense attention | CPU dense | CPU block-sparse | winner |
+|---|---|---|---|---|
+| 256 | 0.08 ms | 0.12 ms | 0.73 ms | CUDA dense |
+| 512 | 0.12 ms | 0.38 ms | 1.86 ms | CUDA dense |
+| 1024 | 0.30 ms | 2.13 ms | 3.45 ms | CUDA dense |
+| 2048 | 1.05 ms | 21.9 ms | 6.75 ms | CUDA dense (CPU sparse beats CPU dense only here) |
 
+Derived rules: matmul on CUDA from n >= 128; attention: always CUDA dense in the measured range.
+Not measured by this file: batched multi-head shapes, memory-limited regimes (where sparse or
+flash-style attention matter on a 4 GB card), Strassen, Triton. Re-run `python calibrator.py` to
+extend it.
+
+### NumPy sparse attention: speed AND error (CPU sandbox; your machine will differ)
 ```
- SeqLen |   Dense   | Sparse(k=4) | Speedup
-    128 |   1.07ms  |    4.51ms   |  0.24x   ← overhead dominates at small sizes
-    256 |   6.36ms  |    3.89ms   |  1.64x   ← crossover point
-    512 |  25.70ms  |    6.10ms   |  4.21x   ← algorithm wins
-   1024 | 101.74ms  |   17.64ms   |  5.77x   ← algorithm dominates
+ SeqLen |  Dense  |  Sparse | Speedup | RelErr (i.i.d. data) | RelErr (locality-structured data)
+    128 |  0.30ms |  0.61ms |  0.49x  |  0.000 (exact: all blocks) | 0.000
+    256 |  1.01ms |  1.05ms |  0.96x  |  1.006 | 0.000
+    512 |  4.94ms |  2.02ms |  2.44x  |  1.672 | 0.175
+   1024 | 13.66ms |  3.01ms |  4.54x  |  2.494 | 0.203
 ```
+Sparse attention is an **approximation**. On i.i.d. random data it is a poor one; on data with
+locality it can be close. Always read the error column next to the speed column. (The earlier
+README quoted 5.77x at 1024 on a different CPU without error; that figure was speed-only.)
 
-Theorem 1 confirmed: algorithmic complexity reduction beats hardware parallelism at sufficient scale.
+## How to use
+```python
+from gac.runtime import GaCRuntime
+rt = GaCRuntime(calibration="calibration_rtx2050.json")      # thresholds from measurements
+out = rt.attention(Q, K, V, causal=True)                     # exact; same semantics in every mode
+# opt in to the approximation explicitly:
+rt = GaCRuntime(calibration="...", allow_approximate=True)
+```
+Attention semantics are identical in all modes: `mask=None, causal=False` is full attention;
+`causal=True` is lower-triangular; `mask` is a 0/1 keep-mask.
+
+`wrap_model(model)` patches modules that expose `set_attention_impl(fn)` (GLADIUS v7 does) and the
+legacy `HybridAttention` (q_proj + alpha_router). It warns if it patched nothing.
 
 ## Development
-- **Primary dev:** Victus (RTX 2050, iterative CUDA testing)
-- **Orchestration:** Dragonfly (distributed synthesis, planning)
-- **Benchmarks:** Both nodes + Kaggle T4 (comparison baselines)
-- **PyTorch:** Installing on Victus WSL2 (cu121)
-
-## References
-- GPU as Code paper: `worxpace/gladius/working_research/gpu-as-code.md`
-- Ghost Protocol series: Papers 1-4
-- GLADIUS kernel: `gladius_v2/src/kernel/`
+- Tests: `python -m unittest discover tests` (torch-dependent tests skip automatically)
+- Calibrate a new machine: `python calibrator.py calibration_<machine>.json`
