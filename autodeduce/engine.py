@@ -1,59 +1,56 @@
-import random
-import time
-from typing import Dict, Any
+"""
+AutoDeductive engine: seeded random search over MPS kernel settings using
+MEASURED fidelity and latency (no simulated scores).
+
+    from autodeduce.engine import AutoDeductiveEngine
+    best = AutoDeductiveEngine(seed=0).search(n_trials=20)
+"""
+from typing import Dict, Optional
+
+import numpy as np
+
+from experiments.benchmarks import bench_config
+
 
 class AutoDeductiveEngine:
-    """
-    The Optimizer: Runs millions of configurations to find the 
-    optimal transpilation path.
-    """
-    def __init__(self, transpiler):
-        self.transpiler = transpiler
-        self.best_config = None
-        self.best_score = float('-inf')
-        
-        # Search Space
+    def __init__(self, n_qubits: int = 10, depth: int = 8, kind: str = "brickwork",
+                 fidelity_floor: float = 0.99, seed: int = 0):
+        self.n_qubits, self.depth, self.kind = n_qubits, depth, kind
+        self.fidelity_floor = fidelity_floor
+        self.rng = np.random.default_rng(seed)
+        self.seed = seed
         self.param_space = {
-            'kernel_type': ['standard', 'tiled', 'fused', 'strassen'],
-            'precision': ['fp32', 'fp16', 'int8'],
-            'tiling_size': [16, 32, 64, 128],
-            'contraction_order': ['left_to_right', 'right_to_left', 'optimal_tree']
+            "bond_dimension": [2, 4, 8, 16, 32],
+            "precision": [np.complex64, np.complex128],
+            "cutoff": [1e-6, 1e-9, 1e-12],
         }
+        self.best_config: Optional[Dict] = None
+        self.best_result: Optional[Dict] = None
+        self.history = []
 
-    def evaluate_config(self, config: Dict, circuit_data: Any):
-        """
-        Simulates the execution of a circuit under a specific config 
-        and returns a score (Fidelity / Latency).
-        """
-        # In production, this runs the actual GPU kernel and measures time/error
-        latency = random.uniform(0.1, 10.0) 
-        fidelity = random.uniform(0.8, 1.0)
-        
-        # Score = Fidelity / (Latency * Constant)
-        score = fidelity / (latency * 0.1)
-        return score, fidelity, latency
+    def evaluate_config(self, config: Dict) -> Dict:
+        r = bench_config(self.kind, self.n_qubits, self.depth, config["bond_dimension"],
+                         config["precision"], config["cutoff"], seed=self.seed)
+        # objective: fastest configuration that still meets the fidelity floor
+        r["feasible"] = r["fidelity"] is not None and r["fidelity"] >= self.fidelity_floor
+        return r
 
-    def run_optimization(self, circuit_data: Any, iterations: int = 1000):
-        results = []
-        for i in range(iterations):
-            # Sample a random configuration from the space
-            config = {k: random.choice(v) for k, v in self.param_space.items()}
-            score, fid, lat = self.evaluate_config(config, circuit_data)
-            
-            if score > self.best_score:
-                self.best_score = score
-                self.best_config = config
-            
-            results.append({'config': config, 'score': score, 'fidelity': fid, 'latency': lat})
-        
-        return self.best_config, results
+    def sample_config(self) -> Dict:
+        return {k: v[int(self.rng.integers(len(v)))] for k, v in self.param_space.items()}
 
-# Example Usage
+    def search(self, n_trials: int = 20) -> Optional[Dict]:
+        for _ in range(n_trials):
+            cfg = self.sample_config()
+            res = self.evaluate_config(cfg)
+            self.history.append((cfg, res))
+            if res["feasible"] and (self.best_result is None or res["latency_s"] < self.best_result["latency_s"]):
+                self.best_config, self.best_result = cfg, res
+        return self.best_config
+
+
 if __name__ == "__main__":
-    from transpiler.core import HyperspaceTranspiler
-    
-    t = HyperspaceTranspiler()
-    engine = AutoDeductiveEngine(t)
-    best, all_res = engine.run_optimization(None)
-    print(f"Best Config Found: {best}")
-    print(f"Best Score: {engine.best_score}")
+    eng = AutoDeductiveEngine()
+    cfg = eng.search(15)
+    print("best feasible config:", cfg)
+    if eng.best_result:
+        print(f"fidelity={eng.best_result['fidelity']:.5f} latency={eng.best_result['latency_s'] * 1e3:.2f} ms")

@@ -1,13 +1,4 @@
-# Hyperspace Requirements
-numpy
-matplotlib
-qiskit
-qiskit-aer
-pennylane
-cirq
-amazon-braket-sdk
-pytket
-mitiq
-stim
-openfermion
-strawberryfields
+# Core (everything in the quantum kernel, transpiler, experiments and tests runs on these)
+numpy>=1.24
+pyyaml>=6.0
+matplotlib>=3.7

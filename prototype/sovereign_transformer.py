@@ -1,83 +1,80 @@
+"""
+Hyperspace transformer block with quantum-kernel attention.
+
+QuantumKernelAttention replaces dot-product scores with the state-fidelity
+kernel of a rotation-encoded qubit register,
+        K_ij = prod_q cos^2((q_iq - k_jq) / 2),
+normalised with a softmax over log K (i.e. attention_ij ~ K_ij^(1/T)).
+It is differentiable end-to-end (closed form) and causal by default.
+
+Earlier versions of this file called a Mini-QPU whose state was never modified
+and multiplied the input by its (constant 1.0) expectation value. That was a
+no-op and has been removed. See prototype/quantum_features.py for how the
+kernel is validated against the MPS simulator, and for its limits.
+
+Run from the repo root:  python -m prototype.sovereign_transformer
+"""
 import torch
 import torch.nn as nn
-import numpy as np
-from prototype.mini_qpu import HyperspaceQPU
-from transpiler.core import HyperspaceTranspiler
 
-class QuantumAttentionHead(nn.Module):
-    """
-    Hyperspace Attention Head: Integrates a Mini-QPU as a 
-    high-dimensional projection layer.
-    """
-    def __init__(self, d_model=64, n_qubits=4):
+
+class QuantumKernelAttention(nn.Module):
+    def __init__(self, d_model: int = 64, n_heads: int = 4, n_qubits: int = 4,
+                 causal: bool = True, temperature: float = 1.0):
         super().__init__()
-        self.d_model = d_model
-        self.n_qubits = n_qubits
-        self.qpu = HyperspaceQPU(n_qubits=n_qubits)
-        self.transpiler = HyperspaceTranspiler()
-        
-        # Classical projection to map d_model to QPU parameters
-        self.proj = nn.Linear(d_model, n_qubits * 2) 
+        if d_model % n_heads:
+            raise ValueError("d_model must be divisible by n_heads")
+        self.d_model, self.n_heads, self.n_qubits = d_model, n_heads, n_qubits
+        self.head_dim = d_model // n_heads
+        self.causal = causal
+        self.temperature = temperature
+        self.q_proj = nn.Linear(d_model, n_heads * n_qubits)
+        self.k_proj = nn.Linear(d_model, n_heads * n_qubits)
+        self.v_proj = nn.Linear(d_model, d_model)
+        self.o_proj = nn.Linear(d_model, d_model)
 
-    def forward(self, x):
-        # x shape: (batch, seq_len, d_model)
-        batch, seq, _ = x.shape
-        
-        # Simplified: Project input to a set of rotation angles for the QPU
-        params = self.proj(x) # (batch, seq, n_qubits * 2)
-        
-        # In a real scenario, we would loop through the batch/seq
-        # For this prototype, we process the first token to verify the bridge
-        q_params = params[0, 0].detach().cpu().numpy()
-        
-        # Create a "Quantum Circuit" based on the projected weights
-        circuit = []
-        for i in range(self.n_qubits):
-            circuit.append({'gate': 'RZ', 'qubits': [i], 'params': q_params[i]})
-        
-        # Transpile and "Execute" on Mini-QPU
-        ops = self.transpiler.decompose(circuit)
-        
-        # Use the QPU expectation value as a scaling factor for the attention
-        # This is the 'Quantum-Enhanced' weight
-        q_weight = self.qpu.get_expectation_value(np.eye(2), 0)
-        
-        return x * q_weight
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, S, _ = x.shape
+        H, Q = self.n_heads, self.n_qubits
+        q = self.q_proj(x).view(B, S, H, Q).transpose(1, 2)          # (B,H,S,Q) angles
+        k = self.k_proj(x).view(B, S, H, Q).transpose(1, 2)
+        v = self.v_proj(x).view(B, S, H, self.head_dim).transpose(1, 2)
+        diff = q.unsqueeze(3) - k.unsqueeze(2)                       # (B,H,S,S,Q)
+        kernel = torch.cos(diff / 2.0) ** 2                          # per-qubit overlap
+        log_k = torch.log(kernel.clamp_min(1e-12)).sum(-1)           # (B,H,S,S)
+        logits = log_k / self.temperature
+        if self.causal:
+            mask = torch.ones(S, S, dtype=torch.bool, device=x.device).tril()
+            logits = logits.masked_fill(~mask, float("-inf"))
+        attn = torch.softmax(logits, dim=-1)
+        out = (attn @ v).transpose(1, 2).reshape(B, S, self.d_model)
+        return self.o_proj(out)
+
 
 class HyperspaceTransformerBlock(nn.Module):
-    def __init__(self, d_model=64):
-        super().__init__()
-        self.q_attn = QuantumAttentionHead(d_model=d_model)
-        self.norm = nn.LayerNorm(d_model)
-        self.ffn = nn.Sequential(
-            nn.Linear(d_model, d_model * 4),
-            nn.ReLU(),
-            nn.Linear(d_model * 4, d_model)
-        )
+    """Pre-norm block: x + Attn(LN(x)); x + FFN(LN(x))."""
 
-    def forward(self, x):
-        # Quantum Attention Path
-        attn_out = self.q_attn(x)
-        x = self.norm(x + attn_out)
-        
-        # Classical FFN Path
-        ffn_out = self.ffn(x)
-        x = self.norm(x + ffn_out)
+    def __init__(self, d_model: int = 64, n_heads: int = 4, n_qubits: int = 4, causal: bool = True):
+        super().__init__()
+        self.norm1 = nn.LayerNorm(d_model)
+        self.norm2 = nn.LayerNorm(d_model)
+        self.attn = QuantumKernelAttention(d_model, n_heads, n_qubits, causal)
+        self.ffn = nn.Sequential(nn.Linear(d_model, 4 * d_model), nn.GELU(), nn.Linear(4 * d_model, d_model))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.attn(self.norm1(x))
+        x = x + self.ffn(self.norm2(x))
         return x
 
-# --- SANITY TEST ---
+
 if __name__ == "__main__":
-    print("🚀 Booting Hyperspace Transformer Prototype...")
-    model = HyperspaceTransformerBlock(d_model=64)
-    
-    # Dummy input: (batch=1, seq=10, d_model=64)
-    dummy_input = torch.randn(1, 10, 64)
-    
-    try:
-        output = model(dummy_input)
-        print("✅ Sanity Test Passed!")
-        print(f"Input Shape: {dummy_input.shape}")
-        print(f"Output Shape: {output.shape}")
-        print(f"Sample Output (first 5 values):\n{output[0,0,:5]}")
-    except Exception as e:
-        print(f"❌ Sanity Test Failed: {e}")
+    torch.manual_seed(0)
+    block = HyperspaceTransformerBlock(d_model=64)
+    x = torch.randn(2, 10, 64, requires_grad=True)
+    y = block(x)
+    assert y.shape == x.shape and torch.isfinite(y).all()
+    y.sum().backward()
+    assert block.attn.q_proj.weight.grad is not None and block.attn.q_proj.weight.grad.abs().sum() > 0
+    x2 = x.detach().clone(); x2[:, -1] += 1.0                      # perturb the LAST token
+    assert torch.allclose(block(x2)[:, :-1], block(x.detach())[:, :-1], atol=1e-5), "causality violated"
+    print("OK: shape", tuple(y.shape), "| gradients flow to the quantum-angle projections | causal")

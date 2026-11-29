@@ -1,54 +1,47 @@
 ---
 title: Integration Guide
-version: 0.2
+version: 0.3
 category: Implementation
-date: 2026-06-08
 ---
 
-# Integration Guide: QuantumAttentionHead
+# Integration Guide: Quantum-Kernel Attention
 
-## 1. Overview
-This guide details the replacement of standard Multi-Head Attention (MHA) with the `QuantumAttentionHead` (QAH), which utilizes MPS-based state propagation instead of dot-product attention.
+`QuantumKernelAttention` replaces dot-product scores with the state fidelity between rotation-
+encoded qubit registers (`prototype/quantum_features.py`). It is differentiable and causal by
+default. It is a *product-state* kernel: cheap and trainable, and classically simulable by
+construction. Entangling encodings exist only in the (non-differentiable) MPS path.
 
-## 2. Technical Steps
-
-### Step 1: Dependency Injection
-Ensure the `hyperspace_kernel` core is initialized and the `CalibrationMap` is active.
+## 1. Drop-in block
 ```python
-from hyperspace_kernel import HyperspaceCore, CalibrationMap
-core = HyperspaceCore(calibration=CalibrationMap())
+from prototype.sovereign_transformer import HyperspaceTransformerBlock
+block = HyperspaceTransformerBlock(d_model=256, n_heads=8, n_qubits=6, causal=True)
+y = block(x)                      # x: (batch, seq, d_model)
 ```
 
-### Step 2: Module Replacement
-Replace the `nn.MultiheadAttention` layer in the transformer block with the `QuantumAttentionHead`.
-
-**Standard Implementation:**
+## 2. Replace attention inside your own block
 ```python
-self.attn = nn.MultiheadAttention(embed_dim, num_heads)
+from prototype.sovereign_transformer import QuantumKernelAttention
+self.attn = QuantumKernelAttention(d_model, n_heads, n_qubits=6, causal=True, temperature=1.0)
+x = x + self.attn(self.norm1(x))
+```
+Scores are `prod_q cos^2((q_iq - k_jq)/2)`, normalised by a softmax over their logarithm.
+
+## 3. Validate before trusting
+```bash
+python -m unittest tests.test_quantum_features   # closed form vs MPS overlap; torch twin vs NumPy
+python -m prototype.sovereign_transformer        # shape, gradient flow, causality (needs torch)
 ```
 
-**Hyperspace Implementation:**
+## 4. Experiment with entanglement (analysis only)
 ```python
-from hyperspace_kernel.layers import QuantumAttentionHead
-self.attn = QuantumAttentionHead(
-    embed_dim=embed_dim, 
-    bond_dim=128, 
-    depth=127, 
-    core=core
-)
+from prototype.quantum_features import mps_fidelity_kernel
+K = mps_fidelity_kernel(angles_a, angles_b, entangle=True)   # CZ chain between RY layers
 ```
+This runs on the MPS simulator and has no gradient.
 
-### Step 3: Forward Pass Adjustment
-The `QuantumAttentionHead` expects a state tensor in addition to the input sequence. Update the forward call:
+## 5. GaC routing for GLADIUS v7
 ```python
-# Standard: x = self.attn(x, x, x)
-# Hyperspace:
-x, state = self.attn(x, state=initial_mps_state)
+from gac.runtime import GaCRuntime
+GaCRuntime(calibration="resources/gac/calibration_rtx2050.json").wrap_model(model)
 ```
-
-## 3. Verification
-Run the following check to ensure the `CalibrationAwareRouter` is actively managing the flow:
-```python
-print(core.router.get_active_path()) 
-# Expected: Path mapping showing non-linear tensor contraction
-```
+Patches every module that exposes `set_attention_impl` (all v7 attention layers).

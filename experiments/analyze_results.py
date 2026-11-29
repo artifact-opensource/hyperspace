@@ -1,31 +1,34 @@
 import json
-import os
-import glob
+
+from experiments.paths import RESULTS_DIR
+
+FIDELITY_FLOOR = 0.99
+
 
 def analyze():
-    files = glob.glob("/home/adam/hyperspace/experiments/results/*.json")
-    results = []
-    for f in files:
-        with open(f, 'r') as j:
-            results.append(json.load(j))
-    
-    if not results:
-        print("No results found.")
-        return
+    rows = []
+    for f in sorted(RESULTS_DIR.glob("*.json")):
+        d = json.loads(f.read_text())
+        if isinstance(d, dict) and d.get("status") == "ok":
+            rows.append(d)
+    if not rows:
+        print(f"No results in {RESULTS_DIR}. Run: python -m experiments.robotic_researcher")
+        return None
+    print("--- Research analysis ---")
+    print(f"Total experiments: {len(rows)}")
+    for kind in sorted({r['kind'] for r in rows}):
+        sub = [r for r in rows if r["kind"] == kind]
+        ok = [r for r in sub if r["fidelity"] >= FIDELITY_FLOOR]
+        if ok:
+            b = min(ok, key=lambda r: r["latency_s"])
+            print(f"[{kind}] cheapest config with fidelity >= {FIDELITY_FLOOR}: chi={b['bond_dimension']} "
+                  f"{b['precision']} fidelity={b['fidelity']:.5f} latency={b['latency_s'] * 1e3:.2f} ms")
+        else:
+            b = max(sub, key=lambda r: r["fidelity"])
+            print(f"[{kind}] NO config reached fidelity {FIDELITY_FLOOR}; best: chi={b['bond_dimension']} "
+                  f"fidelity={b['fidelity']:.5f}")
+    return rows
 
-    # Sort by score (Fidelity / Latency)
-    best = max(results, key=lambda x: x['score'])
-    
-    print(f"--- Research Analysis ---")
-    print(f"Total Experiments: {len(results)}")
-    print(f"Best Configuration: {best['exp_id']}")
-    print(f"Architecture: {best['arch']}")
-    print(f"Bond Dimension: {best['bond']}")
-    print(f"Precision: {best['prec']}")
-    print(f"Fidelity: {best['fidelity']:.4f}")
-    print(f"Latency: {best['latency']:.6f}s")
-    print(f"Score: {best['score']:.6f}")
-    print(f"-------------------------")
 
 if __name__ == "__main__":
     analyze()

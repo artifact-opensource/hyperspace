@@ -1,0 +1,6 @@
+# Optional cross-checks against Qiskit (rigor_test.py and iron_validation.py use them if present).
+-r requirements.txt
+qiskit>=1.0
+qiskit-aer>=0.14
+# Removed in 0.3.0 because nothing in the repo imports them: pennylane, cirq, amazon-braket-sdk,
+# pytket, mitiq, stim, openfermion, strawberryfields (the last also has fragile NumPy/SciPy pins).

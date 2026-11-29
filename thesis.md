@@ -109,6 +109,9 @@ The circuit was executed through a simulated statevector back-end with a sample 
 
 *Table 1: Project Hyperspace Transpilation Performance Telemetry*
 
+> **Reproducibility note (added v0.3.0).** Table 1 records a single earlier run. The circuit that produced it is not in this repository, so the table cannot be regenerated, and three entries need correcting: (i) "10 logical gates" and "127 native gates" are depths, not gate counts; (ii) 11.0827 bits is 79.2% of the 14-bit maximum (85.3% of the 13-bit maximum observable with 8,192 shots), not 98.11%; and (iii) ideal uniform sampling of 2^14 outcomes with 8,192 shots has an expected empirical entropy of about 12.55 bits (simulated), so 11.08 bits indicates a distribution noticeably *less* uniform than the text claims. The repository's own, regenerable study of the same effect is `python -m experiments.iron_validation`: for 10 random H/CX gates on a 14-qubit linear device (200 seeds) the transpiler produces a mean physical depth of 47.1 (range 5 to 116), a mean expansion of 13.8x, with about 20 SWAPs per circuit. Expansions of the order reported here (127) are plausible for unlucky circuits, but are a **cost** of limited connectivity, not evidence of anything about the circuit's information content.
+
+
 
 ```
 HILBERT SPACE PROBABILITY DISTRIBUTION (14 QUBITS)
@@ -121,12 +124,12 @@ Shot Counts
 └─────────────────────────────────────────────────────────────────► Eigenstates
 0                                                            16,384
 ```
-*Figure 2: Hilbert Space Symmetries and Statevector Distribution*
+*Figure 2: Hilbert Space Symmetries and Statevector Distribution (schematic illustration, not plotted data)*
 
 ### C. Discussion of Results
 The telemetry reveals a stark reality: translating a mathematically concise 10-depth logical abstraction into a physical hardware graph caused an expansion to 127 native physical gates. This 1,170% increase in circuit depth highlights the heavy demands of the routing layer, which inserts SWAP sequences to fulfill structural entanglement conditions across the restricted coupling map.
 
-The high Shannon Entropy ratio (98.11%) confirms a nearly uniform distribution across the Hilbert space. In physical hardware applications, managing a 127-gate depth requirement on a restricted coupling map demands exceptional gate fidelity. Without active gate folding and precise path optimization, the structural information would completely dissolve into decoherence noise before readout.
+The reported entropy (11.08 bits; see the reproducibility note above for why the 98.11% figure does not follow) indicates a broad but not uniform distribution across the Hilbert space. In physical hardware applications, managing a 127-gate depth requirement on a restricted coupling map demands exceptional gate fidelity. Without active gate folding and precise path optimization, the structural information would completely dissolve into decoherence noise before readout.
 
 ---
 
@@ -148,5 +151,12 @@ The telemetry generated within Project Hyperspace demonstrates that the conversi
 * \[1\] R. LaRose, "Overview and Comparison of Gate Level Quantum Software Platforms," *Quantum*, vol. 3, p. 130, Mar. 2019.
 * \[2\] G. Aleksandrowicz et al., "Qiskit: An Open-source Framework for Quantum Computing," 2019. doi: 10.5281/zenodo.2562110.
 * \[3\] G. Li, Y. Ding, and Y. Xie, "Tackling the Qubit Mapping Problem for NISQ-Era Quantum Devices," *Proceedings of the Twenty-Fourth International Conference on Architectural Support for Programming Languages and Operating Systems*, 2019, pp. 1001–1014.
-* \[4\] B. Schmitt, "Optimal Layout and Routing for Superconducting Quantum Processors," *IEEE Transactions on Computer-Aided Design of Integrated Circuits and Systems*, vol. 41, no. 8, pp. 2451–2464, Aug. 2022.
+* \[4\] B. Schmitt, "Optimal Layout and Routing for Superconducting Quantum Processors," *IEEE Transactions on Computer-Aided Design of Integrated Circuits and Systems*, vol. 41, no. 8, pp. 2451–2464, Aug. 2022. **[Unverified: a literature search did not locate this paper; confirm the authors, title and venue or remove before publication.]**
 * \[5\] V. Gheorghiu, "Quantum++: A modern C++ quantum computing library," *PLOS ONE*, vol. 13, no. 12, p. e0208073, Dec. 2018.
+
+---
+
+## Notes on Revision (v0.3.0)
+* The three passes of Section III are implemented in `transpiler/core.py` and verified by unitary-equivalence tests (`tests/test_transpiler.py`), including the claim that a Toffoli needs six CX gates on all-to-all hardware.
+* Section V's "reroute around the degraded region" requires a coupling graph with alternative paths. On the linear chain used in Section IV there is exactly one path between two qubits, so noise cannot change the route; `tests/test_transpiler.py` demonstrates rerouting on a ring.
+* The noise values used by `CalibrationMap` are simulated unless real device data is loaded.

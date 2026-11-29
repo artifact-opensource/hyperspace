@@ -1,19 +1,18 @@
 #!/bin/bash
-set -e
+# Usage: bash setup.sh [--gpu] [--quantum]
+set -euo pipefail
 
-echo "Initializing Hyperspace Environment..."
-
-# Create virtual environment if it doesn't exist
-if [ ! -d "venv" ]; then
-    python3 -m venv venv
-fi
-
+[ -d venv ] || python3 -m venv venv
+# shellcheck disable=SC1091
 source venv/bin/activate
-
-# Upgrade pip
-pip install --upgrade pip
-
-# Install requirements
-pip install -r requirements.txt
-
-echo "Hyperspace environment successfully initialized."
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+for arg in "$@"; do
+  case "$arg" in
+    --gpu)     python -m pip install -r requirements-gpu.txt ;;
+    --quantum) python -m pip install -r requirements-quantum.txt ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+python -m unittest discover tests
+echo "Hyperspace environment ready."

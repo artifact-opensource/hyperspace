@@ -1,3 +1,5 @@
+> **Status note (read first):** this is a narrative write-up. The metrics quoted below (loss curves, tokens/second, memory savings, parameter counts of earlier versions) are **not reproducible from this repository**: it contains no training script, data manifest, logs or checkpoints. The v7 architecture described here has since been corrected (see CHANGELOG 0.3.0) and sized with `python -m prototype.gladius_v7.config`.
+
 # From Wyrm to GLADIUS‑v7: The Journey of a Digital Dragon
 
 *by Ali Shakil & AVA*

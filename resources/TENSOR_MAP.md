@@ -16,6 +16,8 @@ Each site $i$ in the chain is represented by a 3-rank tensor $A^{(i)}$:
 - **Physical Index ($d$):** The local state/feature dimension.
 - **Right Bond Dimension ($\chi_i$):** Connection to the next site.
 
+> **Note (v0.3.0):** the simulator's physical dimension is `d = 2` (qubits). The `d = 64` feature-dimension configuration below is a design target for a tensor-network attention head and is **not implemented**; PEPS is not implemented either.
+
 **Standard Configuration:**
 - $\chi_{max} = 128$ (Bond Dimension)
 - $d = 64$ (Physical Dimension)

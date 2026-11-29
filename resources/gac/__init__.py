@@ -19,6 +19,10 @@ from .kernels import (
     matmul_tiled,
     matmul_strassen,
     softmax_fused,
+    softmax_stable,
+    softmax_online,
+    attention_dense,
+    attention_error,
     attention_block_sparse,
     compress_activations,
     decompress_activations,
@@ -38,7 +42,7 @@ except ImportError:
     get_runtime = None
     wrap = None
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     # NumPy primitives
     "matmul_tiled",
