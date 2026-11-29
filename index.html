@@ -1,365 +1,956 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HYPERSPACE | Quantum Kernel</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=JetBrains+Mono:wght@300;500&display=swap" rel="stylesheet">
-    <style>
-        :root {
-            --copper-raw: #b87333;
-            --copper-bright: #fb923c;
-            --copper-deep: #451a03;
-            --obsidian: #070504;
-            --filament-glow: rgba(251, 146, 60, 0.15);
-            --wire-thin: 1px;
-            --transition-smooth: all 0.6s cubic-bezier(0.16, 1, 0.3, 1);
-        }
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hyperspace: quantum circuits as chains of small tensors</title>
+<meta name="description" content="Hyperspace simulates quantum circuits with Matrix Product States, compiles them for real chip layouts, and measures the hardware it runs on.">
+<meta property="og:title" content="Hyperspace: quantum circuits as chains of small tensors">
+<meta property="og:description" content="An MPS circuit simulator, a topology-aware transpiler and a hardware calibrator. Every number on this page is measured.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23070504'/%3E%3Cpath d='M5 16h22' stroke='%23fb923c' stroke-width='2'/%3E%3Ccircle cx='8' cy='16' r='3.5' fill='%23fb923c'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23fb923c'/%3E%3Ccircle cx='24' cy='16' r='3.5' fill='%23fb923c'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Syne:wght@700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --obsidian:#070504; --ink:#ebe4dc; --mute:#a3978c; --copper:#fb923c; --raw:#b87333; --deep:#451a03;
+  --steel:#86b6d1; --alarm:#e46a5e; --line:rgba(251,146,60,.26); --panel:rgba(10,7,5,.80);
+  --display:'Syne',ui-sans-serif,system-ui,sans-serif; --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --r:6px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--obsidian);color:var(--ink);font-family:var(--mono);font-size:15px;line-height:1.7;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+a{color:var(--copper)} a:hover{color:#fff}
+:focus-visible{outline:2px solid var(--steel);outline-offset:3px;border-radius:3px}
+#stage{position:fixed;inset:0;width:100%;height:100%;z-index:0;display:block}
+.skip{position:absolute;left:-999px;top:8px;background:var(--copper);color:#1a0b02;padding:8px 12px;z-index:50}
+.skip:focus{left:8px}
 
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+/* header */
+.bar{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;justify-content:space-between;align-items:center;padding:14px clamp(16px,4vw,40px);background:linear-gradient(#070504 20%,rgba(7,5,4,0))}
+.mark{font-family:var(--display);font-weight:800;font-size:1.15rem;letter-spacing:.01em;color:var(--ink);text-decoration:none}
+.bar nav{display:flex;gap:clamp(12px,2vw,26px);font-size:.82rem}
+.bar nav a{color:var(--mute);text-decoration:none;padding:4px 0;border-bottom:1px solid transparent}
+.bar nav a:hover,.bar nav a[aria-current="true"]{color:var(--ink);border-bottom-color:var(--copper)}
+@media (max-width:820px){.bar nav a:not(.keep){display:none}}
 
-        body {
-            background-color: var(--obsidian);
-            color: #d4d4d8;
-            font-family: 'JetBrains Mono', monospace;
-            line-height: 1.6;
-            overflow-x: hidden;
-            -webkit-font-smoothing: antialiased;
-        }
+/* rail */
+.rail{position:fixed;right:clamp(10px,2vw,26px);top:50%;transform:translateY(-50%);z-index:15;display:flex;flex-direction:column;gap:0}
+.rail a{display:block;width:26px;height:30px;position:relative}
+.rail a::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line)}
+.rail a:first-child::before{top:50%}.rail a:last-child::before{bottom:50%}
+.rail a::after{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;transform:translate(-50%,-50%);border:1px solid var(--copper);background:var(--obsidian);border-radius:50%;transition:all .25s}
+.rail a[aria-current="true"]::after{background:var(--copper);box-shadow:0 0 14px var(--copper);width:12px;height:12px}
+.rail span{position:absolute;right:30px;top:50%;transform:translateY(-50%);font-size:.72rem;color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:2px 8px;border-radius:var(--r);opacity:0;pointer-events:none;white-space:nowrap;transition:opacity .2s}
+.rail a:hover span,.rail a:focus-visible span{opacity:1}
+@media (max-width:900px){.rail{display:none}}
+@media (max-width:700px){#stage{opacity:.8}}
 
-        /* Copper Grain Overlay */
-        body::before {
-            content: "";
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            pointer-events: none;
-            opacity: 0.03;
-            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-            z-index: 100;
-        }
+main{position:relative;z-index:5}
+section{position:relative;padding:clamp(72px,12vh,140px) clamp(18px,5vw,64px)}
+.wrap{max-width:1120px;margin:0 auto}
+h1,h2,h3{font-family:var(--display);font-weight:800;line-height:1.04;letter-spacing:-.02em;color:#fff}
+h1{font-size:clamp(2.7rem,8.2vw,6.6rem)}
+h2{font-size:clamp(1.9rem,4.4vw,3.3rem);max-width:18ch}
+h3{font-size:1.05rem;font-weight:700;letter-spacing:0;line-height:1.3;margin-bottom:.5rem}
+p{max-width:64ch}
+.lede{font-size:clamp(1rem,1.5vw,1.12rem);color:#d9d1c8;margin-top:1.6rem;max-width:58ch}
+.sub{color:var(--mute);margin-top:1.1rem;max-width:62ch}
+.note{font-size:.82rem;color:var(--mute);margin-top:.8rem;max-width:70ch}
+code,.mono{font-family:var(--mono)} code{background:rgba(251,146,60,.1);padding:1px 6px;border-radius:3px;font-size:.9em}
 
-        .layout {
-            max-width: 1400px;
-            margin: 0 auto;
-            padding: 4rem 2rem;
-            display: grid;
-            grid-template-columns: 1fr 1.5fr;
-            gap: 4rem;
-            position: relative;
-        }
+/* hero */
+.hero{min-height:100svh;display:flex;align-items:center;padding-top:110px}
+.hero .wrap{width:100%;min-width:0}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:2rem}
+.btn{font:inherit;font-size:.88rem;font-weight:500;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;min-height:44px;padding:0 20px;border-radius:var(--r);border:1px solid var(--copper);background:var(--copper);color:#1a0b02;transition:background .2s,color .2s,transform .2s}
+.btn:hover{background:#fff;color:#1a0b02;border-color:#fff}.btn:active{transform:translateY(1px)}
+.btn.ghost{background:rgba(7,5,4,.55);color:var(--ink);border-color:var(--line)}
+.btn.ghost:hover{background:rgba(251,146,60,.14);color:#fff;border-color:var(--copper)}
+.btn.sm{min-height:36px;padding:0 12px;font-size:.8rem}
+.btn[aria-pressed="true"],.btn.on{background:rgba(251,146,60,.2);border-color:var(--copper);color:#fff}
+.readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;margin-top:3rem;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);backdrop-filter:blur(8px);max-width:760px}
+.readout div{padding:14px 18px;border-right:1px solid var(--line)}.readout div:last-child{border-right:0}
+.readout dt{font-size:.74rem;color:var(--mute)}.readout dd{font-family:var(--display);font-weight:700;font-size:1.3rem;color:#fff;line-height:1.25}
+.readout .sv{color:var(--steel)}
+.hint{font-size:.8rem;color:var(--mute);margin-top:1.4rem}
+@media (max-width:640px){.readout div{border-right:0;border-bottom:1px solid var(--line)}.readout div:last-child{border-bottom:0}}
 
-        /* Tensile Filament Lines */
-        .filament {
-            position: absolute;
-            background: linear-gradient(180deg, transparent, var(--copper-raw), transparent);
-            width: var(--wire-thin);
-            z-index: 0;
-            opacity: 0.3;
-        }
+/* panels */
+.panel{margin-top:2.2rem;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);backdrop-filter:blur(10px);padding:clamp(14px,2.4vw,26px)}
+.row{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.ctl{display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:var(--mute);min-width:170px}
+.ctl b{color:var(--ink);font-weight:500}
+input[type=range]{accent-color:var(--copper);width:100%;min-height:28px}
+select{font:inherit;font-size:.82rem;background:#120c08;color:var(--ink);border:1px solid var(--line);border-radius:var(--r);min-height:36px;padding:0 8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
+.card{border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.card small{display:block;color:var(--mute);font-size:.74rem}
+.card strong{font-family:var(--display);font-size:1.25rem;color:#fff;font-weight:700;line-height:1.3;word-break:break-word}
+.card.sv strong{color:var(--steel)}.card.mps strong{color:var(--copper)}
+svg text{font-family:var(--mono)}
+.chart{width:100%;display:block}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.tip{min-height:1.6em;font-size:.8rem;color:var(--ink);margin-top:8px}
 
-        .f-1 { left: 5%; top: 0; height: 100%; }
-        .f-2 { left: 40%; top: 0; height: 80%; }
-        .f-3 { right: 10%; bottom: 0; height: 60%; }
+/* lab */
+.lab{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;margin-top:18px}
+@media (max-width:980px){.lab{grid-template-columns:1fr}}
+.palette{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.palette .btn{min-width:42px;justify-content:center;padding:0 10px}
+.gridwrap{overflow-x:auto;padding-bottom:6px;margin-top:14px}
+.circ{--cs:40px;position:relative;display:grid;gap:0;width:max-content}
+@media (max-width:560px){.circ{--cs:32px}.circ .lbl{min-width:26px}}
+.circ .lbl{font-size:.74rem;color:var(--mute);display:flex;align-items:center;justify-content:flex-end;padding-right:8px;min-width:30px}
+.circ .hd{font-size:.7rem;color:var(--mute);text-align:center}
+.cell{position:relative;background:none;border:0;cursor:pointer;width:var(--cs);height:var(--cs);display:flex;align-items:center;justify-content:center;color:var(--ink);font:inherit}
+.cell::before{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:rgba(235,228,220,.28)}
+.cell:hover{background:rgba(251,146,60,.1)}
+.cell.cur{background:rgba(251,146,60,.07)}
+.cell.pend{outline:1px dashed var(--steel)}
+.cell.target{background:rgba(134,182,209,.12)}
+.g{position:relative;z-index:1;width:calc(var(--cs) - 10px);height:calc(var(--cs) - 10px);display:flex;align-items:center;justify-content:center;background:#1b110a;border:1px solid var(--copper);border-radius:4px;font-size:.7rem;color:#fff}
+.g.dot{width:11px;height:11px;border-radius:50%;background:var(--copper);border-color:var(--copper)}
+.g.tgt{border-radius:50%;background:#1b110a;font-size:1rem;line-height:1}
+.conn{position:absolute;width:2px;background:var(--copper);z-index:0;transform:translateX(-1px)}
+.circ .lit{opacity:1}.circ .dim{opacity:.32}
+.steps{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.steps input{flex:1 1 180px}
+.status{font-size:.82rem;color:var(--ink);min-height:3.2em;margin-top:8px}
+.hist{margin-top:12px;display:grid;gap:5px}
+.hist div{display:grid;grid-template-columns:auto 1fr 54px;gap:10px;align-items:center;font-size:.76rem}
+.hist .bar2{height:10px;background:rgba(251,146,60,.12);border-radius:2px;position:relative;overflow:hidden}
+.hist .bar2 i{position:absolute;left:0;top:0;bottom:0;background:var(--copper);border-radius:2px;transition:width .35s}
+.facts{margin-top:10px;font-size:.8rem;color:var(--mute);display:grid;gap:3px}
+.facts b{color:var(--ink);font-weight:500}
 
-        header {
-            grid-column: 1 / -1;
-            margin-bottom: 6rem;
-            position: relative;
-        }
+/* router */
+.dev{width:100%;height:260px;display:block;touch-action:manipulation}
+.dev .edge{stroke-linecap:round;transition:stroke .2s}
+.dev .hit{stroke:transparent;stroke-width:22;cursor:pointer;stroke-linecap:round}
+.dev .qn{fill:#140d08;stroke:var(--copper);stroke-width:1.5;cursor:pointer;transition:fill .2s}
+.dev .qn:hover{fill:#2a1608}.dev .qn.sel{fill:var(--copper)}
+.dev .qt{fill:var(--ink);font-size:12px;pointer-events:none;text-anchor:middle;dominant-baseline:central}
+.dev .qn.sel+.qt{fill:#1a0b02}
+.dev .tok{fill:var(--steel);stroke:#fff;stroke-width:1.5;pointer-events:none}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:14px}
 
-        .brand-container {
-            display: flex;
-            align-items: flex-end;
-            gap: 2rem;
-        }
+/* status */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:2rem}
+@media (max-width:760px){.two{grid-template-columns:1fr}}
+.two ul{list-style:none;display:grid;gap:10px;margin-top:.6rem}
+.two li{padding-left:18px;position:relative;font-size:.88rem;max-width:56ch}
+.two li::before{content:"";position:absolute;left:0;top:.62em;width:8px;height:8px;border-radius:50%}
+.yes li::before{background:var(--copper)}.no li::before{border:1px solid var(--mute)}
+.cmd{position:relative;margin-top:1.2rem;background:#0d0907;border:1px solid var(--line);border-radius:var(--r);padding:16px 16px 16px 18px;font-size:.84rem;overflow-x:auto;white-space:pre;color:#f3d9bf}
+.cmd .c{color:var(--mute)}
+.copy{position:absolute;right:10px;top:10px}
+footer{position:relative;z-index:5;padding:40px clamp(18px,5vw,64px) 60px;color:var(--mute);font-size:.82rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between;border-top:1px solid var(--line);padding-top:24px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+details{margin-top:12px;font-size:.8rem;color:var(--mute)}
+details summary{cursor:pointer;color:var(--ink)}
+table{border-collapse:collapse;margin-top:8px;font-size:.76rem;width:100%;max-width:640px}
+th,td{border:1px solid var(--line);padding:4px 8px;text-align:right}th:first-child,td:first-child{text-align:left}
 
-        h1 {
-            font-family: 'Syne', sans-serif;
-            font-size: clamp(3rem, 10vw, 8rem);
-            font-weight: 800;
-            line-height: 0.85;
-            color: transparent;
-            -webkit-text-stroke: 1px var(--copper-raw);
-            text-transform: uppercase;
-            letter-spacing: -0.04em;
-            position: relative;
-        }
-
-        h1 span {
-            display: block;
-            color: var(--copper-raw);
-            -webkit-text-stroke: 0;
-            text-shadow: 0 0 30px var(--filament-glow);
-        }
-
-        .kernel-label {
-            font-size: 0.75rem;
-            text-transform: uppercase;
-            letter-spacing: 0.4em;
-            color: var(--copper-bright);
-            border-left: 2px solid var(--copper-raw);
-            padding-left: 1rem;
-            margin-bottom: 1rem;
-        }
-
-        /* Content Sections */
-        .intro-column {
-            display: flex;
-            flex-direction: column;
-            gap: 3rem;
-            z-index: 10;
-        }
-
-        .philosophy-card {
-            position: relative;
-            padding: 2rem;
-            background: linear-gradient(135deg, rgba(25, 15, 10, 0.4), transparent);
-            border: 1px solid rgba(184, 115, 51, 0.1);
-            clip-path: polygon(0 0, 100% 0, 100% 90%, 95% 100%, 0 100%);
-            transition: var(--transition-smooth);
-        }
-
-        .philosophy-card:hover {
-            border-color: var(--copper-raw);
-            transform: translateY(-5px);
-            background: linear-gradient(135deg, rgba(184, 115, 51, 0.05), transparent);
-        }
-
-        h2 {
-            font-family: 'Syne', sans-serif;
-            font-size: 1.5rem;
-            color: var(--copper-bright);
-            margin-bottom: 1.5rem;
-            text-transform: uppercase;
-        }
-
-        p {
-            font-weight: 300;
-            color: #a1a1aa;
-            font-size: 0.95rem;
-            max-width: 50ch;
-        }
-
-        .peps-highlight {
-            color: var(--copper-raw);
-            border-bottom: 1px solid var(--copper-raw);
-        }
-
-        /* Architecture Grid */
-        .architecture-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 1.5rem;
-            position: relative;
-        }
-
-        .nav-item {
-            display: flex;
-            flex-direction: column;
-            padding: 1.5rem;
-            border: 1px solid rgba(251, 146, 60, 0.05);
-            background: rgba(10, 8, 7, 0.8);
-            text-decoration: none;
-            color: inherit;
-            position: relative;
-            transition: var(--transition-smooth);
-            overflow: hidden;
-        }
-
-        .nav-item::before {
-            content: "";
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 2px;
-            height: 0;
-            background: var(--copper-raw);
-            transition: var(--transition-smooth);
-        }
-
-        .nav-item:hover::before {
-            height: 100%;
-        }
-
-        .nav-item:hover {
-            background: rgba(184, 115, 51, 0.05);
-            border-color: rgba(184, 115, 51, 0.2);
-        }
-
-        .nav-path {
-            font-size: 0.7rem;
-            color: var(--copper-raw);
-            margin-bottom: 0.5rem;
-        }
-
-        .nav-title {
-            font-size: 1.2rem;
-            font-family: 'Syne', sans-serif;
-            color: white;
-        }
-
-        /* Quick Start Terminal */
-        .terminal-container {
-            grid-column: 1 / -1;
-            margin-top: 4rem;
-            border-top: 1px solid rgba(184, 115, 51, 0.2);
-            padding-top: 4rem;
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 4rem;
-            align-items: center;
-        }
-
-        .terminal-window {
-            background: #0d0c0b;
-            padding: 2rem;
-            border-radius: 4px;
-            position: relative;
-            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
-            border: 1px solid #1a1614;
-        }
-
-        .terminal-window::after {
-            content: "";
-            position: absolute;
-            top: -1px;
-            left: 50px;
-            right: 50px;
-            height: 1px;
-            background: linear-gradient(90deg, transparent, var(--copper-bright), transparent);
-        }
-
-        code {
-            display: block;
-            font-size: 0.85rem;
-            color: #888;
-            margin-bottom: 1rem;
-        }
-
-        code span.cmd { color: var(--copper-raw); }
-        code span.file { color: #d4d4d8; }
-
-        .tagline {
-            font-family: 'Syne', sans-serif;
-            font-size: 0.75rem;
-            letter-spacing: 0.6em;
-            text-transform: uppercase;
-            color: var(--copper-deep);
-            text-align: right;
-            grid-column: 1 / -1;
-            margin-top: 4rem;
-            border-bottom: 1px solid var(--copper-deep);
-            padding-bottom: 0.5rem;
-        }
-
-        /* Animation Keyframes */
-        @keyframes flow {
-            0% { transform: translateY(-100%); }
-            100% { transform: translateY(100%); }
-        }
-
-        .pulse-node {
-            position: absolute;
-            width: 4px;
-            height: 4px;
-            background: var(--copper-bright);
-            border-radius: 50%;
-            box-shadow: 0 0 10px var(--copper-bright);
-            animation: flow 8s infinite linear;
-        }
-
-        @media (max-width: 968px) {
-            .layout { grid-template-columns: 1fr; }
-            .terminal-container { grid-template-columns: 1fr; }
-            h1 { font-size: 4rem; }
-        }
-    </style>
+</style>
 </head>
 <body>
+<a class="skip" href="#memory">Skip to content</a>
+<canvas id="stage" aria-hidden="true"></canvas>
 
-    <div class="filament f-1"><div class="pulse-node" style="animation-delay: 0s;"></div></div>
-    <div class="filament f-2"><div class="pulse-node" style="animation-delay: 3s;"></div></div>
-    <div class="filament f-3"><div class="pulse-node" style="animation-delay: 1.5s;"></div></div>
+<header class="bar">
+  <a class="mark" href="#top">Hyperspace</a>
+  <nav aria-label="Primary">
+    <a href="#memory">Memory</a><a href="#lab">Entanglement</a><a href="#compiler">Compiler</a><a href="#hardware">Hardware</a><a href="#status">Status</a>
+    <a class="keep" href="https://github.com/artifact-opensource/hyperspace">GitHub</a>
+  </nav>
+</header>
+<nav class="rail" aria-label="Sections">
+  <a href="#top" data-s="top"><span>Start</span><i class="vh">Start</i></a>
+  <a href="#memory" data-s="memory"><span>Memory</span><i class="vh">Memory</i></a>
+  <a href="#lab" data-s="lab"><span>Entanglement</span><i class="vh">Entanglement</i></a>
+  <a href="#compiler" data-s="compiler"><span>Compiler</span><i class="vh">Compiler</i></a>
+  <a href="#hardware" data-s="hardware"><span>Hardware</span><i class="vh">Hardware</i></a>
+  <a href="#status" data-s="status"><span>Status</span><i class="vh">Status</i></a>
+</nav>
 
-    <main class="layout">
-        <header>
-            <div class="kernel-label">Quantum Kernel v0.3.0</div>
-            <div class="brand-container">
-                <h1>HYPER<span>SPACE</span></h1>
-            </div>
-        </header>
+<main>
+<section id="top" class="hero" data-s="top"><div class="wrap">
+  <h1>Quantum circuits, as chains of small tensors.</h1>
+  <p class="lede">Hyperspace simulates circuits with Matrix Product States, compiles them for real chip layouts, and measures the machine it runs on. It reaches far past what a full statevector can hold, as long as entanglement stays low.</p>
+  <div class="cta">
+    <a class="btn" href="#lab">Try the simulator</a>
+    <a class="btn ghost" href="https://github.com/artifact-opensource/hyperspace">View the code</a>
+    <button class="btn ghost" id="pulse" type="button">Send a signal down the chain</button>
+  </div>
+  <dl class="readout" aria-label="Measured example">
+    <div><dt>Simulated state</dt><dd>64-qubit GHZ</dd></div>
+    <div><dt>Bond dimension</dt><dd>2</dd></div>
+    <div><dt>Memory used</dt><dd>8,064 bytes</dd></div>
+    <div><dt>Full statevector</dt><dd class="sv">295 exabytes</dd></div>
+  </dl>
+  <p class="hint">Measured with <code>python -m prototype.mini_qpu</code>. Move your pointer to tilt the chain; scroll to fly down it.</p>
+</div></section>
 
-        <section class="intro-column">
-            <div class="philosophy-card">
-                <h2>The Framework</h2>
-                <p>A research-driven framework for emulating high-dimensional <span class="peps-highlight">Hilbert spaces</span> via Matrix Product States (MPS) on consumer-grade GPU hardware.</p>
-                <p style="margin-top: 1rem;">Bypassing the exponential memory wall of statevector simulation through quantum-enhanced tensor networks.</p>
-            </div>
+<section id="memory" data-s="memory"><div class="wrap">
+  <h2>The memory wall, and the way around it.</h2>
+  <p class="lede">A full statevector stores 2<sup>n</sup> numbers, so every extra qubit doubles the memory. A Matrix Product State stores one small tensor per qubit instead. The catch is entanglement: the bond between neighbouring tensors must be wide enough to carry it.</p>
+  <div class="panel">
+    <div class="row">
+      <label class="ctl" for="mem-n"><span>Qubits: <b id="mem-n-v">64</b></span><input id="mem-n" type="range" min="1" max="100" value="64"></label>
+      <label class="ctl" for="mem-chi"><span>Bond dimension cap χ: <b id="mem-chi-v">2</b></span><input id="mem-chi" type="range" min="1" max="8" value="1"></label>
+      <button class="btn ghost sm" id="mem-ghz" type="button">GHZ state (χ = 2)</button>
+      <button class="btn ghost sm" id="mem-rand" type="button">Deep random circuit</button>
+    </div>
+    <div class="cards">
+      <div class="card"><small>Hilbert space dimension</small><strong id="mem-dim"></strong></div>
+      <div class="card sv"><small>Full statevector</small><strong id="mem-sv"></strong></div>
+      <div class="card mps"><small>Matrix Product State at this χ</small><strong id="mem-mps"></strong></div>
+      <div class="card"><small>χ a deep random circuit would need</small><strong id="mem-need"></strong></div>
+    </div>
+    <svg id="mem-chart" class="chart" role="img" aria-label="Memory against qubit count" height="300" style="margin-top:16px"></svg>
+    <p class="note" id="mem-note"></p>
+  </div>
+</div></section>
 
-            <div class="philosophy-card">
-                <h2>Core Philosophy</h2>
-                <p><strong>GPU as Code (GaC):</strong> We treat hardware as an algorithmic variable. By shifting focus from physical qubit counts to tensor contraction efficiency, we manifest quantum computational advantages through structural optimization.</p>
-            </div>
-        </section>
+<section id="lab" data-s="lab"><div class="wrap">
+  <h2>Watch entanglement build, gate by gate.</h2>
+  <p class="lede">Place gates, then press play. The chain shows how wide each bond must be to hold the state exactly. A product state needs width 1, a Bell pair needs 2, and deep random circuits need up to 2<sup>n/2</sup>. That last case is where the method stops helping.</p>
+  <div class="panel">
+    <div class="row">
+      <label class="ctl" style="min-width:120px" for="lab-n"><span>Qubits</span><select id="lab-n"></select></label>
+      <label class="ctl" style="min-width:190px" for="lab-pre"><span>Start from</span>
+        <select id="lab-pre"><option value="">Choose a circuit…</option><option value="bell">Bell pair</option><option value="ghz">GHZ chain (6 qubits)</option><option value="brick">Brickwork (6 qubits)</option><option value="deep">Deep brickwork (8 qubits)</option><option value="clear">Empty circuit</option></select></label>
+      <div class="ctl" style="min-width:0"><span id="tool-l">Gate to place</span>
+        <div class="palette" role="group" aria-labelledby="tool-l" id="palette"></div></div>
+      <label class="ctl" style="min-width:150px" for="lab-th"><span>RY angle: <b id="lab-th-v">60°</b></span><input id="lab-th" type="range" min="0" max="180" step="5" value="60"></label>
+    </div>
+    <div class="lab">
+      <div>
+        <div class="gridwrap"><div id="circ" class="circ" role="group" aria-label="Circuit editor"></div></div>
+        <div class="steps">
+          <button class="btn sm" id="lab-play" type="button">Play</button>
+          <label class="vh" for="lab-step">Step</label>
+          <input id="lab-step" type="range" min="0" max="10" value="0">
+          <span id="lab-step-v" class="mono" style="font-size:.8rem;color:var(--mute);min-width:92px">Step 0</span>
+        </div>
+        <p class="status" id="lab-status" aria-live="polite"></p>
+        <p class="note" id="lab-help"></p>
+      </div>
+      <div>
+        <svg id="chain" class="chart" role="img" aria-label="Bond widths of the Matrix Product State" height="150"></svg>
+        <p class="note" style="margin-top:0">Numbers are exact bond widths. S is entanglement entropy in bits. Dashed means the cap cannot hold that width. The fidelity figure is an estimate from the Schmidt spectra; it matched the real truncated simulation to 6 digits at χ=4 on the deep example.</p>
+        <label class="ctl" style="margin-top:6px" for="lab-chi"><span>Bond dimension cap χ: <b id="lab-chi-v">4</b></span><input id="lab-chi" type="range" min="1" max="16" value="4"></label>
+        <div class="facts" id="lab-facts"></div>
+        <p class="note" style="margin-bottom:0">Widest bond after each step</p>
+        <svg id="growth" class="chart" role="img" aria-label="Widest bond after each step" height="70"></svg>
+        <div class="hist" id="hist" aria-label="Measurement probabilities"></div>
+      </div>
+    </div>
+  </div>
+  <p class="note">This page runs an exact statevector for up to 8 qubits and computes each bond width from the Schmidt decomposition. The Python kernel in the repo does the same job with truncation and scales to far more qubits. The simulator here was checked against it to 15 digits.</p>
+</div></section>
 
-        <section class="architecture-grid">
-            <a href="#" class="nav-item">
-                <span class="nav-path">01 / prototype</span>
-                <span class="nav-title">Quantum Kernels</span>
-            </a>
-            <a href="#" class="nav-item">
-                <span class="nav-path">02 / transpiler</span>
-                <span class="nav-title">Native Gate Mapping</span>
-            </a>
-            <a href="#" class="nav-item">
-                <span class="nav-path">03 / experiments</span>
-                <span class="nav-title">Iron-Gap Validation</span>
-            </a>
-            <a href="#" class="nav-item">
-                <span class="nav-path">04 / docs</span>
-                <span class="nav-title">Architectural Blueprints</span>
-            </a>
-        </section>
+<section id="compiler" data-s="compiler"><div class="wrap">
+  <h2>Real chips don't connect every pair of qubits.</h2>
+  <p class="lede">Tap two qubits to run a CNOT between them. The compiler swaps the control along the lowest-error path. On a line there is only one path. On a ring, tap a link to degrade it and watch the route detour.</p>
+  <div class="panel">
+    <div class="row">
+      <div class="palette" role="group" aria-label="Chip layout" id="topo">
+        <button class="btn ghost sm" type="button" data-t="line" aria-pressed="false">Line</button>
+        <button class="btn ghost sm" type="button" data-t="ring" aria-pressed="true">Ring</button>
+        <button class="btn ghost sm" type="button" data-t="grid" aria-pressed="false">Grid</button>
+      </div>
+      <button class="btn ghost sm" id="rt-reset" type="button">Reset links</button>
+      <button class="btn ghost sm" id="rt-replay" type="button">Replay</button>
+    </div>
+    <svg id="dev" class="dev" role="group" aria-label="Chip layout"></svg>
+    <p class="status" id="rt-status" aria-live="polite"></p>
+    <div class="stats" id="rt-stats"></div>
+    <p class="note">Same cost model as the repo's router: each link costs −ln(1 − error), a SWAP is three CNOTs, and the success probability of a route is the product of its gate fidelities. Link error rates here are illustrative, not from a real chip.</p>
+  </div>
+</div></section>
 
-        <section class="terminal-container">
-            <div>
-                <h2>Quick Start</h2>
-                <p>Initialize the tensor network and validate current GPU saturation levels for MPS emulation.</p>
-            </div>
-            <div class="terminal-window">
-                <code><span class="cmd">$</span> pip install -r requirements.txt</code>
-                <code><span class="cmd">$</span> python <span class="file">-m experiments.iron_validation</span></code>
-                <code><span class="cmd">$</span> python <span class="file">-m prototype.mini_qpu</span></code>
-                <code style="color: var(--copper-bright); margin-top: 1.5rem;">> 64-QUBIT GHZ STATE | BOND DIM 2 | 8 KB | MEASURED, NOT ASSERTED</code>
-            </div>
-        </section>
+<section id="hardware" data-s="hardware"><div class="wrap">
+  <h2>Measure the machine. Don't assume it.</h2>
+  <p class="lede">GPU as Code times every candidate algorithm on the hardware at hand and routes work to the winner. On our RTX 2050, dense GPU attention beat CPU block-sparse attention at every size we measured, so that is where it goes. Block-sparse attention is an approximation, so it stays off unless a calibration says it is worth the error.</p>
+  <div class="panel">
+    <div class="row">
+      <div class="palette" role="group" aria-label="Operation" id="hw-op">
+        <button class="btn ghost sm" type="button" data-op="attn" aria-pressed="true">Attention</button>
+        <button class="btn ghost sm" type="button" data-op="mm" aria-pressed="false">Matrix multiply</button>
+      </div>
+    </div>
+    <div class="legend" id="hw-legend" style="margin-top:12px"></div>
+    <svg id="hw-chart" class="chart" role="img" aria-label="Measured latency against size" height="320" tabindex="0"></svg>
+    <p class="tip" id="hw-tip" aria-live="polite">Hover, tap or use the arrow keys to read values.</p>
+    <details><summary>Show the data</summary><div id="hw-table"></div></details>
+    <p class="note">Here n is the sequence length for attention and the matrix size (n×n) for matrix multiply. Single head, head size 64, float32, unbatched; times are milliseconds per call. From <code>resources/gac/calibration_rtx2050.json</code>. Batched shapes and memory-limited cases have not been measured yet.</p>
+  </div>
 
-        <footer class="tagline">
-            Hyperspace Intelligence | Artifact Virtual | 2026
-        </footer>
-    </main>
+  <h3 style="margin-top:3.4rem;font-size:1.5rem;font-family:var(--display)">Where the chain stops helping</h3>
+  <p class="sub">Capping the bond dimension trades accuracy for memory. Circuits with local structure survive a tight cap. Random two-qubit unitaries do not.</p>
+  <div class="panel">
+    <div class="legend" id="fid-legend"></div>
+    <svg id="fid-chart" class="chart" role="img" aria-label="Fidelity against bond dimension" height="300" tabindex="0"></svg>
+    <p class="tip" id="fid-tip" aria-live="polite">Hover, tap or use the arrow keys to read values.</p>
+    <div class="cards" id="worst"></div>
+    <p class="note">12 qubits, checked against an exact simulator (<code>python -m experiments.mps_validation</code>). The width table comes from <code>python rigor_test.py</code>: random circuits of depth n need bond dimension 2<sup>n/2</sup>.</p>
+  </div>
+</div></section>
 
-    <script>
-        // Subtle Mouse Interaction for Copper Filaments
-        document.addEventListener('mousemove', (e) => {
-            const x = e.clientX / window.innerWidth;
-            const y = e.clientY / window.innerHeight;
-            
-            document.querySelectorAll('.filament').forEach((f, i) => {
-                const shift = (i + 1) * 10;
-                f.style.transform = `translateX(${x * shift}px)`;
-                f.style.opacity = 0.2 + (y * 0.3);
-            });
-        });
-    </script>
+<section id="status" data-s="status"><div class="wrap">
+  <h2>What works today, and what doesn't.</h2>
+  <div class="two">
+    <div class="yes"><h3>Working and tested</h3><ul>
+      <li>MPS simulator with two-qubit gates and SVD truncation, validated against an exact simulator</li>
+      <li>Transpiler: gate decomposition, SWAP routing on any chip layout, gate folding</li>
+      <li>Calibration-driven routing of attention and matrix multiplies (GPU as Code)</li>
+      <li>76 automated tests, 15 of which need PyTorch</li>
+    </ul></div>
+    <div class="no"><h3>Not built, or not shown</h3><ul>
+      <li>PEPS and MERA tensor networks</li>
+      <li>Any quantum advantage claim: Hyperspace is a classical simulator</li>
+      <li>Trained language-model results for GLADIUS v7: the architecture is fixed, but there is no training run yet</li>
+      <li>Differentiable entangling attention</li>
+    </ul></div>
+  </div>
+  <h3 style="margin-top:3rem;font-size:1.5rem;font-family:var(--display)">Run it yourself</h3>
+  <div class="cmd" id="cmd"><button class="btn ghost sm copy" id="copy" type="button">Copy</button><span class="c"># Python 3.10+</span>
+git clone https://github.com/artifact-opensource/hyperspace
+cd hyperspace
+pip install -r requirements.txt
+python -m unittest discover tests
+python -m prototype.mini_qpu
+python -m experiments.mps_validation</div>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>Hyperspace Intelligence | Artifact Virtual | 2026</span>
+  <span>v0.3.0 · <a href="https://github.com/artifact-opensource/hyperspace">Source</a> · <a href="https://github.com/artifact-opensource/hyperspace/blob/main/thesis.md">Thesis</a> · <a href="https://github.com/artifact-opensource/hyperspace/tree/main/docs">Docs</a></span>
+</div></footer>
+
+<script>
+/* ===== Hyperspace site core: pure logic (no DOM). Tested against the Python reference. ===== */
+const HS = (() => {
+  const SQ = Math.SQRT1_2;
+
+  /* ---- statevector; qubit 0 is the most significant bit (same convention as the repo) ---- */
+  function zeroState(n) { const re = new Float64Array(1 << n), im = new Float64Array(1 << n); re[0] = 1; return { re, im, n }; }
+  function cloneState(s) { return { re: s.re.slice(), im: s.im.slice(), n: s.n }; }
+
+  // 1-qubit gate as [a, b, c, d] complex entries of [[a,b],[c,d]] -> 8 numbers (re,im pairs)
+  function gateMat(name, thetaDeg) {
+    const th = (thetaDeg || 0) * Math.PI / 180;
+    switch (name) {
+      case 'H': return [SQ, 0, SQ, 0, SQ, 0, -SQ, 0];
+      case 'X': return [0, 0, 1, 0, 1, 0, 0, 0];
+      case 'Z': return [1, 0, 0, 0, 0, 0, -1, 0];
+      case 'T': return [1, 0, 0, 0, 0, 0, Math.cos(Math.PI / 4), Math.sin(Math.PI / 4)];
+      case 'RY': { const c = Math.cos(th / 2), s = Math.sin(th / 2); return [c, 0, -s, 0, s, 0, c, 0]; }
+      default: throw new Error('unknown gate ' + name);
+    }
+  }
+  function apply1(st, q, m) {
+    const { re, im, n } = st, bit = 1 << (n - 1 - q), N = 1 << n;
+    for (let i = 0; i < N; i++) {
+      if (i & bit) continue;
+      const j = i | bit;
+      const a0r = re[i], a0i = im[i], a1r = re[j], a1i = im[j];
+      re[i] = m[0] * a0r - m[1] * a0i + m[2] * a1r - m[3] * a1i;
+      im[i] = m[0] * a0i + m[1] * a0r + m[2] * a1i + m[3] * a1r;
+      re[j] = m[4] * a0r - m[5] * a0i + m[6] * a1r - m[7] * a1i;
+      im[j] = m[4] * a0i + m[5] * a0r + m[6] * a1i + m[7] * a1r;
+    }
+  }
+  function applyCX(st, c, t) {
+    const { re, im, n } = st, cb = 1 << (n - 1 - c), tb = 1 << (n - 1 - t), N = 1 << n;
+    for (let i = 0; i < N; i++) {
+      if ((i & cb) && !(i & tb)) {
+        const j = i | tb; let x = re[i]; re[i] = re[j]; re[j] = x; x = im[i]; im[i] = im[j]; im[j] = x;
+      }
+    }
+  }
+  function applyCZ(st, c, t) {
+    const { re, im, n } = st, cb = 1 << (n - 1 - c), tb = 1 << (n - 1 - t), N = 1 << n;
+    for (let i = 0; i < N; i++) if ((i & cb) && (i & tb)) { re[i] = -re[i]; im[i] = -im[i]; }
+  }
+  // op: {g:'H'|'X'|'Z'|'T'|'RY'|'CX'|'CZ', q:[...], th}
+  function applyOp(st, op) {
+    if (op.g === 'CX') applyCX(st, op.q[0], op.q[1]);
+    else if (op.g === 'CZ') applyCZ(st, op.q[0], op.q[1]);
+    else apply1(st, op.q[0], gateMat(op.g, op.th));
+  }
+  function probs(st) { const N = 1 << st.n, p = new Float64Array(N); for (let i = 0; i < N; i++) p[i] = st.re[i] ** 2 + st.im[i] ** 2; return p; }
+
+  /* ---- Jacobi eigenvalues of a real symmetric matrix (flat row-major, size d) ---- */
+  function jacobiEigenvalues(A, d) {
+    const a = Float64Array.from(A);
+    for (let sweep = 0; sweep < 60; sweep++) {
+      let off = 0;
+      for (let p = 0; p < d; p++) for (let q = p + 1; q < d; q++) off += a[p * d + q] ** 2;
+      if (off < 1e-26) break;
+      for (let p = 0; p < d - 1; p++) for (let q = p + 1; q < d; q++) {
+        const apq = a[p * d + q]; if (Math.abs(apq) < 1e-300) continue;
+        const theta = (a[q * d + q] - a[p * d + p]) / (2 * apq);
+        const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+        const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let k = 0; k < d; k++) {
+          const akp = a[k * d + p], akq = a[k * d + q];
+          a[k * d + p] = c * akp - s * akq; a[k * d + q] = s * akp + c * akq;
+        }
+        for (let k = 0; k < d; k++) {
+          const apk = a[p * d + k], aqk = a[q * d + k];
+          a[p * d + k] = c * apk - s * aqk; a[q * d + k] = s * apk + c * aqk;
+        }
+      }
+    }
+    const ev = []; for (let i = 0; i < d; i++) ev.push(a[i * d + i]);
+    return ev;
+  }
+
+  /* ---- Schmidt spectrum across the cut between qubits k-1 and k (1 <= k <= n-1) ---- */
+  function schmidt(st, k) {
+    const n = st.n, dl = 1 << k, dr = 1 << (n - k);
+    const useLeft = dl <= dr, d = useLeft ? dl : dr;
+    // rho = M M^dagger (left) or M^dagger M (right) as A + iB
+    const A = new Float64Array(d * d), B = new Float64Array(d * d);
+    const Mr = (a, b) => st.re[a * dr + b], Mi = (a, b) => st.im[a * dr + b];
+    for (let x = 0; x < d; x++) for (let y = 0; y < d; y++) {
+      let sr = 0, si = 0;
+      if (useLeft) { for (let b = 0; b < dr; b++) { // sum_b M[x,b] conj(M[y,b])
+        const xr = Mr(x, b), xi = Mi(x, b), yr = Mr(y, b), yi = Mi(y, b); sr += xr * yr + xi * yi; si += xi * yr - xr * yi; } }
+      else { for (let a = 0; a < dl; a++) { // sum_a conj(M[a,x]) M[a,y]
+        const xr = Mr(a, x), xi = Mi(a, x), yr = Mr(a, y), yi = Mi(a, y); sr += xr * yr + xi * yi; si += xr * yi - xi * yr; } }
+      A[x * d + y] = sr; B[x * d + y] = si;
+    }
+    const D = 2 * d, R = new Float64Array(D * D);
+    for (let x = 0; x < d; x++) for (let y = 0; y < d; y++) {
+      R[x * D + y] = A[x * d + y]; R[x * D + (y + d)] = -B[x * d + y];
+      R[(x + d) * D + y] = B[x * d + y]; R[(x + d) * D + (y + d)] = A[x * d + y];
+    }
+    const ev = jacobiEigenvalues(R, D).sort((u, v) => v - u).filter((_, i) => i % 2 === 0).map(v => Math.max(v, 0));
+    const tot = ev.reduce((s, v) => s + v, 0) || 1;
+    const lam = ev.map(v => v / tot);
+    let rank = 0, S = 0;
+    for (const l of lam) { if (l > 1e-9) { rank++; S -= l * Math.log2(l); } }
+    return { lam, rank, entropy: S };
+  }
+  function tailWeight(lam, chi) { let w = 0; for (let i = chi; i < lam.length; i++) w += lam[i]; return w; }
+  // exact bond widths (Schmidt ranks) at every cut, plus truncated-fidelity estimate for a cap chi
+  function analyse(st, chi) {
+    const n = st.n, cuts = [];
+    let fid = 1;
+    for (let k = 1; k < n; k++) {
+      const s = schmidt(st, k);
+      const tail = tailWeight(s.lam, chi);
+      fid *= (1 - tail);
+      cuts.push({ k, rank: s.rank, entropy: s.entropy, tail });
+    }
+    return { cuts, fidelityEstimate: fid, maxRank: cuts.reduce((m, c) => Math.max(m, c.rank), 1) };
+  }
+
+  /* ---- memory model (matches HyperspaceQPU: tensors (L,2,R) of complex128) ---- */
+  function mpsBytes(n, chi) {
+    const bond = j => Math.min(chi, Math.pow(2, j), Math.pow(2, n - j));
+    let el = 0; for (let i = 0; i < n; i++) el += 2 * bond(i) * bond(i + 1);
+    return 16 * el;
+  }
+  function statevectorBytes(n) { return 16 * Math.pow(2, n); }
+  const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+  function fmtBytes(x) {
+    if (x < 1) return '0 B';
+    const orig = x;
+    let u = 0; while (x >= 1000 && u < UNITS.length - 1) { x /= 1000; u++; }
+    if (x >= 1000) return fmtBig(orig) + ' B';
+    return (x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)) + ' ' + UNITS[u];
+  }
+  const SUP = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '-': '⁻' };
+  const sup = v => String(v).split('').map(ch => SUP[ch] || ch).join('');
+  function fmtBig(x) { // 1.84×10¹⁹
+    if (x < 1e6) return String(Math.round(x));
+    const e = Math.floor(Math.log10(x)); return (x / Math.pow(10, e)).toFixed(2) + '×10' + sup(e);
+  }
+
+  /* ---- routing on a coupling graph (same cost model as prototype/calibration_router.py) ---- */
+  function topology(kind) {
+    if (kind === 'line') return { n: 8, edges: Array.from({ length: 7 }, (_, i) => [i, i + 1]) };
+    if (kind === 'ring') return { n: 8, edges: Array.from({ length: 8 }, (_, i) => [i, (i + 1) % 8]) };
+    const e = []; for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) { const i = r * 4 + c; if (c < 3) e.push([i, i + 1]); if (r < 1) e.push([i, i + 4]); }
+    return { n: 8, edges: e };
+  }
+  const edgeKey = (u, v) => u < v ? u + '-' + v : v + '-' + u;
+  function shortestPath(topo, s, t, w) { // Dijkstra, w(u,v) -> cost
+    const dist = Array(topo.n).fill(Infinity), prev = Array(topo.n).fill(-1), done = Array(topo.n).fill(false);
+    dist[s] = 0;
+    for (let it = 0; it < topo.n; it++) {
+      let u = -1; for (let i = 0; i < topo.n; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
+      if (u < 0 || dist[u] === Infinity) break; done[u] = true; if (u === t) break;
+      for (const [a, b] of topo.edges) {
+        const v = a === u ? b : b === u ? a : -1; if (v < 0) continue;
+        const nd = dist[u] + w(u, v); if (nd < dist[v]) { dist[v] = nd; prev[v] = u; }
+      }
+    }
+    if (dist[t] === Infinity) return null;
+    const path = [t]; while (path[0] !== s) path.unshift(prev[path[0]]);
+    return path;
+  }
+  // success probability of a CNOT routed along `path` (control walks via SWAP = 3 CX each, last hop = 1 CX)
+  function routeSuccess(path, err) {
+    const wt = (u, v) => -Math.log(1 - err(u, v)); let cost = 0;
+    for (let k = 0; k < path.length - 2; k++) cost += 3 * wt(path[k], path[k + 1]);
+    cost += wt(path[path.length - 2], path[path.length - 1]);
+    return Math.exp(-cost);
+  }
+  return { zeroState, cloneState, gateMat, applyOp, probs, jacobiEigenvalues, schmidt, analyse, tailWeight,
+           mpsBytes, statevectorBytes, fmtBytes, fmtBig, sup, topology, edgeKey, shortestPath, routeSuccess };
+})();
+if (typeof module !== 'undefined') module.exports = HS;
+
+</script>
+<script>
+/* ===== Hyperspace site app ===== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const REDUCE = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NS = 'http://www.w3.org/2000/svg';
+const COL = { copper: '#fb923c', steel: '#86b6d1', alarm: '#e46a5e', mute: '#a3978c', ink: '#ebe4dc', line: 'rgba(251,146,60,.26)' };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const REDRAW = [];
+function fitW(svg, h) { const w = Math.max(280, Math.round(svg.getBoundingClientRect().width || 640)); svg.setAttribute('viewBox', `0 0 ${w} ${h}`); return w; }
+{ let raf = 0, lw = innerWidth; new ResizeObserver(() => { if (innerWidth === lw) return; lw = innerWidth; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => REDRAW.forEach(f => f())); }).observe(document.documentElement); }
+
+/* ================= 3D stage: the page is a tensor chain ================= */
+const Stage = (() => {
+  const cv = $('#stage'), g = cv.getContext('2d');
+  let W, H, dpr, cx0 = 0, camx = 0, camy = 0;
+  const N = 28, SP = 150;
+  const CAM0 = -560, cam = { z: CAM0 }, view = { yaw: 0, pitch: 0, tyaw: 0, tpitch: 0 };
+  let scrollP = 0, t0 = performance.now(), last = t0, lastPulse = t0;
+  const light = new Float32Array(N), pulses = [];
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const dust = Array.from({ length: 280 }, () => ({ x: (rnd() - .5) * 2400, y: (rnd() - .5) * 1500, z: rnd() * (N * SP + 900) - 300, r: .5 + rnd() * 1.5, a: .25 + rnd() * .55 }));
+  function size() {
+    dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cx0 = W > 900 ? W * .56 : W * .5; camx = W > 900 ? -330 : -160; camy = W > 900 ? -90 : -60; // camera sits beside the chain so it reads as a long perspective line
+  }
+  addEventListener('resize', () => { size(); if (REDUCE) draw(performance.now()); });
+  size();
+  const node = i => ({ x: Math.sin(i * .62) * 85, y: Math.cos(i * .41) * 60, z: i * SP });
+  function proj(x, y, z) {
+    const px = x - camx, py = y - camy, pz = z - cam.z, cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+    const x1 = px * cy + pz * sy, z1 = -px * sy + pz * cy;
+    const y1 = py * cp - z1 * sp, z2 = py * sp + z1 * cp;
+    const F = Math.max(W, H) * .62, s = F / Math.max(z2, 1);
+    return { x: cx0 + x1 * s, y: H * .5 + y1 * s, s, z: z2 };
+  }
+  function spawn(from) { pulses.push({ u: from, v: 5.5 }); lastPulse = performance.now(); }
+  function draw(now) {
+    const dt = Math.min((now - last) / 1000, .05); last = now;
+    const target = scrollP * (N - 5) * SP + CAM0;
+    cam.z += (target - cam.z) * (REDUCE ? 1 : .07);
+    view.yaw += (view.tyaw - view.yaw) * .06; view.pitch += (view.tpitch - view.pitch) * .06;
+    const t = (now - t0) / 1000;
+    if (!REDUCE && now - lastPulse > 7000) spawn(Math.max(0, Math.floor((cam.z - CAM0) / SP)));
+    for (const p of pulses) { p.u += p.v * dt; const i = Math.floor(p.u); if (i >= 0 && i < N) light[i] = 1; }
+    for (let i = pulses.length - 1; i >= 0; i--) if (pulses[i].u > N) pulses.splice(i, 1);
+    for (let i = 0; i < N; i++) light[i] *= .94;
+    g.clearRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+    for (const d of dust) { // distant dust gives depth parallax
+      const p = proj(d.x, d.y, d.z); if (p.z < 80 || p.z > 3200) continue;
+      g.fillStyle = `rgba(251,146,60,${d.a * clamp(1 - p.z / 3200, 0, 1) * .55})`;
+      g.beginPath(); g.arc(p.x, p.y, Math.max(.4, d.r * p.s * 1.6), 0, 6.283); g.fill();
+    }
+    for (let i = N - 1; i >= 0; i--) {
+      const a = node(i), pa = proj(a.x, a.y, a.z);
+      if (i < N - 1) {
+        const b = node(i + 1), pb = proj(b.x, b.y, b.z);
+        if (pa.z > 60 || pb.z > 60) {
+          const pulse = .5 + .5 * Math.sin(t * .8 - i * .55), depth = clamp(1 - Math.max(pa.z, 60) / 2800, 0, 1);
+          const lw = Math.min(9, (1 + 3.2 * pulse) * Math.max(pa.s, .05) * 1.2 + light[i] * 2.5);
+          const gr = g.createLinearGradient(pa.x, pa.y, pb.x, pb.y);
+          gr.addColorStop(0, `rgba(184,115,51,${.55 * depth + .1})`); gr.addColorStop(1, `rgba(251,146,60,${.55 * depth + .1})`);
+          g.strokeStyle = gr; g.lineWidth = Math.max(.6, lw); g.beginPath(); g.moveTo(pa.x, pa.y); g.lineTo(pb.x, pb.y); g.stroke();
+        }
+      }
+      if (pa.z < 60) continue;
+      const depth = clamp(1 - pa.z / 2800, 0, 1), lt = light[i], r = Math.min(26, 13 * pa.s * 1.2 * (1 + lt * .6));
+      const gl = g.createRadialGradient(pa.x, pa.y, 0, pa.x, pa.y, r * 2.6);
+      gl.addColorStop(0, `rgba(251,146,60,${(.4 + lt * .5) * depth + .04})`); gl.addColorStop(1, 'rgba(251,146,60,0)');
+      g.fillStyle = gl; g.beginPath(); g.arc(pa.x, pa.y, r * 2.6, 0, 6.283); g.fill();
+      g.strokeStyle = `rgba(255,236,214,${.5 * depth + lt * .4})`; g.lineWidth = 1; g.beginPath(); g.arc(pa.x, pa.y, r, 0, 6.283); g.stroke();
+      g.fillStyle = `rgba(255,243,230,${.55 * depth + lt * .45})`; g.beginPath(); g.arc(pa.x, pa.y, Math.max(1.2, r * .32), 0, 6.283); g.fill();
+    }
+    for (const p of pulses) { // travelling signal
+      const i = clamp(Math.floor(p.u), 0, N - 2), f = p.u - i, a = node(i), b = node(i + 1);
+      const q = proj(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f); if (q.z < 60) continue;
+      const r = Math.min(20, 9 * q.s * 1.2), gl = g.createRadialGradient(q.x, q.y, 0, q.x, q.y, r * 3);
+      gl.addColorStop(0, 'rgba(134,182,209,.95)'); gl.addColorStop(1, 'rgba(134,182,209,0)');
+      g.fillStyle = gl; g.beginPath(); g.arc(q.x, q.y, r * 3, 0, 6.283); g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+    if (!REDUCE) requestAnimationFrame(draw);
+  }
+  addEventListener('pointermove', e => { view.tyaw = (e.clientX / W - .5) * -.5; view.tpitch = (e.clientY / H - .5) * .32; }, { passive: true });
+  function onScroll() {
+    const max = document.documentElement.scrollHeight - innerHeight;
+    scrollP = max > 0 ? clamp(scrollY / max, 0, 1) : 0;
+    if (REDUCE) requestAnimationFrame(draw);
+  }
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  if (REDUCE) requestAnimationFrame(draw); else { requestAnimationFrame(draw); setTimeout(() => spawn(0), 900); }
+  return { pulse: () => spawn(Math.max(0, Math.floor((cam.z - CAM0) / SP))) };
+})();
+$('#pulse').addEventListener('click', Stage.pulse);
+
+/* ================= rail / active section ================= */
+(() => {
+  const links = $$('.rail a, .bar nav a[href^="#"]');
+  const io = new IntersectionObserver(es => {
+    for (const e of es) if (e.isIntersecting) {
+      const id = e.target.dataset.s;
+      links.forEach(a => a.setAttribute('aria-current', (a.getAttribute('href') === '#' + id) ? 'true' : 'false'));
+    }
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  $$('section[data-s]').forEach(s => io.observe(s));
+})();
+
+/* ================= memory wall ================= */
+(() => {
+  const nI = $('#mem-n'), cI = $('#mem-chi'), svg = $('#mem-chart');
+  const H = 300, YMAX = 32;
+  let W = 640, m = { l: 62, r: 16, t: 12, b: 36 }, iw, ih;
+  const X = n => m.l + (n - 1) / 99 * iw, Y = lg => m.t + ih - clamp(lg, 0, YMAX) / YMAX * ih;
+  const ticks = ['1 B', '1 KB', '1 MB', '1 GB', '1 TB', '1 PB', '1 EB', '1 ZB', '1 YB', '10' + HS.sup(27) + ' B', '10' + HS.sup(30) + ' B'];
+  const chi = () => Math.pow(2, +cI.value);
+  function render() {
+    W = fitW(svg, H); m = { l: W < 500 ? 52 : 62, r: 14, t: 12, b: 36 }; iw = W - m.l - m.r; ih = H - m.t - m.b;
+    const n = +nI.value, c = chi();
+    $('#mem-n-v').textContent = n; $('#mem-chi-v').textContent = c;
+    const sv = HS.statevectorBytes(n), mp = HS.mpsBytes(n, c), need = Math.pow(2, Math.floor(n / 2));
+    $('#mem-dim').textContent = '2' + HS.sup(n) + (n > 19 ? ' = ' + HS.fmtBig(Math.pow(2, n)) : ' = ' + Math.pow(2, n).toLocaleString('en-US'));
+    $('#mem-sv').textContent = HS.fmtBytes(sv); $('#mem-mps').textContent = HS.fmtBytes(mp);
+    $('#mem-need').textContent = need < 1e6 ? need.toLocaleString('en-US') : HS.fmtBig(need);
+    const pts = (f) => { let d = ''; for (let k = 1; k <= 100; k++) d += (k === 1 ? 'M' : 'L') + X(k).toFixed(1) + ' ' + Y(Math.log10(f(k))).toFixed(1); return d; };
+    let s = '';
+    for (let k = 0; k <= 10; k++) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(k * 3)}" y2="${Y(k * 3)}" stroke="rgba(235,228,220,.08)"/><text x="${m.l - 8}" y="${Y(k * 3) + 4}" fill="${COL.mute}" font-size="10" text-anchor="end">${ticks[k]}</text>`;
+    for (const v of [0, 20, 40, 60, 80, 100]) s += `<text x="${X(Math.max(v, 1))}" y="${H - 14}" fill="${COL.mute}" font-size="10" text-anchor="middle">${v}</text>`;
+    s += `<text x="${W / 2}" y="${H - 1}" fill="${COL.mute}" font-size="10" text-anchor="middle">qubits</text>`;
+    for (const [b, lab] of [[4e9, W < 500 ? '4 GB GPU' : '4 GB (the GPU we calibrated)'], [1e12, '1 TB server']]) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(Math.log10(b))}" y2="${Y(Math.log10(b))}" stroke="${COL.mute}" stroke-dasharray="3 4" opacity=".6"/><text x="${W - m.r - 4}" y="${Y(Math.log10(b)) - 4}" fill="${COL.mute}" font-size="10" text-anchor="end">${lab}</text>`;
+    s += `<path d="${pts(HS.statevectorBytes)}" fill="none" stroke="${COL.steel}" stroke-width="2.4"/><path d="${pts(k => HS.mpsBytes(k, c))}" fill="none" stroke="${COL.copper}" stroke-width="2.4"/>`;
+    s += `<line x1="${X(n)}" x2="${X(n)}" y1="${m.t}" y2="${m.t + ih}" stroke="${COL.ink}" stroke-dasharray="2 4" opacity=".5"/><circle cx="${X(n)}" cy="${Y(Math.log10(sv))}" r="5" fill="${COL.steel}"/><circle cx="${X(n)}" cy="${Y(Math.log10(mp))}" r="5" fill="${COL.copper}"/>`;
+    s += `<text x="${m.l + 8}" y="${m.t + 14}" fill="${COL.steel}" font-size="11">Statevector</text><text x="${m.l + 8}" y="${m.t + 30}" fill="${COL.copper}" font-size="11">Matrix Product State, χ ≤ ${c}</text>`;
+    svg.innerHTML = s;
+    svg.setAttribute('aria-label', `Memory against qubit count. At ${n} qubits a statevector needs ${HS.fmtBytes(sv)} and an MPS capped at χ ${c} needs ${HS.fmtBytes(mp)}.`);
+    $('#mem-note').textContent = need > c
+      ? `A deep random circuit on ${n} qubits would need χ = ${need < 1e6 ? need.toLocaleString('en-US') : HS.fmtBig(need)}, more than this cap, so the MPS would truncate and lose accuracy. A GHZ state needs only χ = 2.`
+      : `At ${n} qubits this cap is enough even for a deep random circuit, so the MPS is exact here (and so is a statevector, which still costs ${HS.fmtBytes(sv)}).`;
+  }
+  nI.addEventListener('input', render); cI.addEventListener('input', render);
+  $('#mem-ghz').addEventListener('click', () => { cI.value = 1; render(); });
+  $('#mem-rand').addEventListener('click', () => { cI.value = 8; render(); });
+  REDRAW.push(render); render();
+})();
+
+/* ================= entanglement lab ================= */
+(() => {
+  const COLS = 10, MAXN = 8, TOOLS = ['H', 'X', 'Z', 'T', 'RY', 'CX', 'CZ', 'Erase'];
+  const S = { n: 6, tool: 'H', theta: 60, grid: [], pend: null, step: 0, chi: 4, snaps: [], an: [], playing: false, timer: null, last: 0 };
+  const circ = $('#circ'), palette = $('#palette');
+  $('#lab-n').innerHTML = Array.from({ length: 7 }, (_, i) => `<option value="${i + 2}">${i + 2}</option>`).join('');
+  $('#lab-n').value = S.n; $('#lab-step').max = COLS;
+  palette.innerHTML = TOOLS.map(t => `<button class="btn ghost sm" type="button" data-t="${t}" aria-pressed="${t === S.tool}">${t}</button>`).join('');
+  const empty = () => { S.grid = Array.from({ length: COLS }, () => Array(MAXN).fill(null)); S.pend = null; };
+  empty();
+
+  function setGate(c, q, cell) { clearCell(c, q); S.grid[c][q] = cell; }
+  function clearCell(c, q) {
+    const x = S.grid[c][q]; if (!x) return;
+    if (x.mate !== undefined && S.grid[c][x.mate] && S.grid[c][x.mate].mate === q) S.grid[c][x.mate] = null;
+    S.grid[c][q] = null;
+  }
+  function addTwo(c, ctl, tgt, g) { clearCell(c, ctl); clearCell(c, tgt); S.grid[c][ctl] = { g, role: 'c', mate: tgt }; S.grid[c][tgt] = { g, role: 't', mate: ctl }; }
+  function opsOf(c) {
+    const out = [];
+    for (let q = 0; q < S.n; q++) { const x = S.grid[c][q]; if (!x) continue;
+      if (x.role === 's') out.push({ g: x.g, q: [q], th: x.th });
+      else if (x.role === 'c' && x.mate < S.n) out.push({ g: x.g, q: [q, x.mate] }); }
+    return out;
+  }
+  function recompute() {
+    S.snaps = [HS.zeroState(S.n)]; S.last = 0;
+    for (let c = 0; c < COLS; c++) { const st = HS.cloneState(S.snaps[c]), ops = opsOf(c); ops.forEach(o => HS.applyOp(st, o)); S.snaps.push(st); if (ops.length) S.last = c + 1; }
+    S.an = S.snaps.map(s => HS.analyse(s, 1 << 20)); // exact widths per step (chi cap applied at display time)
+    $('#lab-step').max = Math.max(S.last, 1);
+    S.step = clamp(S.step, 0, Math.max(S.last, 1));
+  }
+  const desc = x => !x ? 'empty' : x.role === 's' ? (x.g === 'RY' ? `RY ${x.th}°` : x.g) : x.role === 'c' ? `${x.g} control` : `${x.g} target`;
+
+  function drawGrid() {
+    let h = `<div></div>` + Array.from({ length: COLS }, (_, c) => `<div class="hd">${c + 1}</div>`).join('');
+    for (let q = 0; q < S.n; q++) {
+      h += `<div class="lbl">q${q}</div>`;
+      for (let c = 0; c < COLS; c++) {
+        const x = S.grid[c][q], applied = c < S.step, cur = c === S.step - 1;
+        const isPend = S.pend && S.pend.c === c && S.pend.q === q, isT = S.pend && S.pend.c === c && S.pend.q !== q;
+        let inner = '';
+        if (x) { inner = x.role === 's' ? `<span class="g">${x.g === 'RY' ? 'Ry' : x.g}</span>` : x.role === 'c' ? `<span class="g dot"></span>` : x.g === 'CX' ? `<span class="g tgt">⊕</span>` : `<span class="g dot"></span>`; }
+        h += `<button class="cell${cur ? ' cur' : ''}${isPend ? ' pend' : ''}${isT ? ' target' : ''}${x && !applied && S.step > 0 ? ' dim' : ''}" data-c="${c}" data-q="${q}" aria-label="q${q}, step ${c + 1}: ${desc(x)}">${inner}</button>`;
+      }
+    }
+    for (let c = 0; c < COLS; c++) for (let q = 0; q < S.n; q++) { const x = S.grid[c][q];
+      if (x && x.role === 'c' && x.mate < S.n) { const a = Math.min(q, x.mate), d = Math.abs(q - x.mate);
+        h += `<div class="conn" style="left:calc(30px + ${c}*var(--cs) + var(--cs)/2);top:calc(20px + ${a}*var(--cs) + var(--cs)/2);height:calc(${d}*var(--cs))"></div>`; } }
+    circ.style.gridTemplateColumns = `30px repeat(${COLS}, var(--cs))`; circ.style.gridTemplateRows = `20px repeat(${S.n}, var(--cs))`;
+    circ.innerHTML = h;
+  }
+  function drawChain(an) {
+    const n = S.n, svg = $('#chain'), W = fitW(svg, 150), pad = W < 480 ? 26 : 40, xs = i => pad + i * (W - 2 * pad) / Math.max(n - 1, 1), y = 70, chi = S.chi, hw = Math.min(16, (W - 2 * pad) / Math.max(n - 1, 1) * .31);
+    let s = '';
+    for (let k = 1; k < n; k++) {
+      const c = an.cuts[k - 1], x1 = xs(k - 1) + hw, x2 = xs(k) - hw, over = c.rank > chi, w = n => 2 + 3.2 * Math.log2(n);
+      s += `<line x1="${x1}" x2="${x2}" y1="${y}" y2="${y}" stroke="${COL.copper}" stroke-width="${w(over ? chi : c.rank)}" stroke-linecap="round"/>`;
+      if (over) s += `<line x1="${x1}" x2="${x2}" y1="${y}" y2="${y}" stroke="${COL.steel}" stroke-width="${w(c.rank)}" stroke-dasharray="4 5" opacity=".7"/>`;
+      const mx = (x1 + x2) / 2;
+      s += `<text x="${mx}" y="${y - 26}" fill="${over ? COL.steel : COL.ink}" font-size="13" text-anchor="middle">${over ? c.rank + '→' + chi : c.rank}</text>`;
+      s += `<text x="${mx}" y="${y + 38}" fill="${COL.mute}" font-size="10" text-anchor="middle">S=${c.entropy.toFixed(2)}</text>`;
+    }
+    for (let i = 0; i < n; i++) s += `<rect x="${xs(i) - hw}" y="${y - hw}" width="${2 * hw}" height="${2 * hw}" rx="5" fill="#140d08" stroke="${COL.copper}" stroke-width="1.5"/><text x="${xs(i)}" y="${y + 4}" fill="${COL.ink}" font-size="${hw < 13 ? 10 : 12}" text-anchor="middle">q${i}</text>`;
+    svg.innerHTML = s;
+    svg.setAttribute('aria-label', 'Bond widths: ' + an.cuts.map(c => c.rank).join(', '));
+  }
+  function drawGrowth() {
+    const svg = $('#growth'), H = 70, W = fitW(svg, H), k = Math.max(S.last, 1), bw = Math.min(40, (W - 20) / (k + 1) - 6);
+    let s = '';
+    for (let i = 0; i <= k; i++) { const r = S.an[i].maxRank, h = 6 + Math.log2(r) * 10, x = 10 + i * ((W - 20) / (k + 1));
+      s += `<rect x="${x}" y="${H - 14 - h}" width="${bw}" height="${h}" rx="2" fill="${i === S.step ? COL.copper : 'rgba(251,146,60,.35)'}"/><text x="${x + bw / 2}" y="${H - 2}" fill="${COL.mute}" font-size="9" text-anchor="middle">${i}</text><text x="${x + bw / 2}" y="${H - 18 - h}" fill="${COL.ink}" font-size="9" text-anchor="middle">${r}</text>`; }
+    svg.innerHTML = s;
+  }
+  function drawHist(st) {
+    const p = HS.probs(st), idx = [...p.keys()].filter(i => p[i] > 1e-6).sort((a, b) => p[b] - p[a]);
+    const top = idx.slice(0, 8), mx = p[top[0]] || 1;
+    let h = top.map(i => `<div><span class="mono">${i.toString(2).padStart(S.n, '0')}</span><span class="bar2"><i style="width:${(p[i] / mx * 100).toFixed(1)}%"></i></span><span style="text-align:right">${(p[i] * 100).toFixed(p[i] < .1 ? 2 : 1)}%</span></div>`).join('');
+    if (idx.length > 8) h += `<div style="grid-template-columns:1fr"><span style="color:var(--mute)">and ${idx.length - 8} more outcomes</span></div>`;
+    $('#hist').innerHTML = h;
+  }
+  function render() {
+    const st = S.snaps[S.step], an0 = S.an[S.step];
+    const an = { cuts: an0.cuts, maxRank: an0.maxRank };
+    let fid = 1; an.cuts.forEach(c => { let w = 0; /* tail beyond chi */ w = c.rank > S.chi ? HS.tailWeight(HS.schmidt(st, c.k).lam, S.chi) : 0; fid *= (1 - w); });
+    drawGrid(); drawChain(an); drawGrowth(); drawHist(st);
+    $('#lab-step-v').textContent = `Step ${S.step} of ${Math.max(S.last, 1)}`;
+    $('#lab-step').value = S.step; $('#lab-chi-v').textContent = S.chi; $('#lab-th-v').textContent = S.theta + '°';
+    const ops = S.step > 0 ? opsOf(S.step - 1) : [];
+    $('#lab-status').textContent = S.last === 0 ? 'The circuit is empty. Pick a gate and tap a cell, or choose a circuit above.'
+      : S.step === 0 ? 'Start: every qubit is in |0⟩, so every bond has width 1.'
+      : `Step ${S.step}: ${ops.length ? ops.map(o => o.q.length === 2 ? `${o.g} q${o.q[0]}→q${o.q[1]}` : `${o.g === 'RY' ? 'RY ' + o.th + '°' : o.g} q${o.q[0]}`).join(', ') : 'no gates in this column'}. Widest exact bond: ${an.maxRank}.`;
+    const exactMem = HS.mpsBytes(S.n, Math.max(an.maxRank, 1)), capMem = HS.mpsBytes(S.n, S.chi);
+    $('#lab-facts').innerHTML =
+      `<span>Widest exact bond: <b>${an.maxRank}</b> (a ${S.n}-qubit state can need at most <b>${Math.pow(2, Math.floor(S.n / 2))}</b>)</span>` +
+      `<span>With χ capped at ${S.chi}, estimated fidelity: <b>${(fid * 100).toFixed(fid > .999 ? 4 : fid > .99 ? 2 : 1)}%</b>${fid < .9 ? ' (rough at this level)' : ''}</span>` +
+      `<span>MPS memory at χ = ${S.chi}: <b>${HS.fmtBytes(capMem)}</b> · statevector: <b>${HS.fmtBytes(HS.statevectorBytes(S.n))}</b></span>`;
+    $('#lab-help').textContent = S.pend ? `Tap the ${S.tool === 'CX' ? 'target' : 'second'} qubit in step ${S.pend.c + 1}.` : (S.tool === 'CX' || S.tool === 'CZ') ? `Tap a cell for the control, then another qubit in the same step.` : S.tool === 'Erase' ? 'Tap a gate to remove it.' : '';
+    $('#lab-play').textContent = S.playing ? 'Pause' : 'Play';
+  }
+  function refresh() { recompute(); render(); }
+  function stop() { clearInterval(S.timer); S.playing = false; }
+  function startPlay() { // idempotent: never toggles a running animation off
+    if (S.playing || S.last === 0) return;
+    if (REDUCE) { S.step = S.last; render(); return; }
+    if (S.step >= S.last) S.step = 0;
+    S.playing = true; render();
+    S.timer = setInterval(() => { S.step++; if (S.step >= S.last) stop(); render(); }, 750);
+  }
+  function play() { if (S.playing) { stop(); render(); } else startPlay(); }
+  circ.addEventListener('click', e => {
+    const b = e.target.closest('.cell'); if (!b) return;
+    stop(); const c = +b.dataset.c, q = +b.dataset.q, t = S.tool;
+    if (t === 'Erase') { clearCell(c, q); S.pend = null; }
+    else if (t === 'CX' || t === 'CZ') {
+      if (S.pend && S.pend.c === c && S.pend.q !== q) { addTwo(c, S.pend.q, q, t); S.pend = null; }
+      else S.pend = { c, q };
+    } else { S.pend = null; setGate(c, q, { g: t, role: 's', th: S.theta }); }
+    S.step = Math.max(S.step, c + 1); // show the effect of what was just edited
+    recompute(); S.step = clamp(Math.max(S.step, c + 1), 0, Math.max(S.last, 1)); render();
+  });
+  palette.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.tool = b.dataset.t; S.pend = null;
+    $$('button', palette).forEach(x => x.setAttribute('aria-pressed', x === b)); render(); });
+  $('#lab-step').addEventListener('input', e => { stop(); S.step = +e.target.value; render(); });
+  $('#lab-chi').addEventListener('input', e => { S.chi = +e.target.value; render(); });
+  $('#lab-th').addEventListener('input', e => { S.theta = +e.target.value; render(); });
+  $('#lab-play').addEventListener('click', play);
+  $('#lab-n').addEventListener('change', e => { stop(); S.n = +e.target.value; S.pend = null;
+    for (let c = 0; c < COLS; c++) for (let q = 0; q < MAXN; q++) { const x = S.grid[c][q]; if (x && (q >= S.n || (x.mate !== undefined && x.mate >= S.n))) clearCell(c, q); }
+    S.step = 0; refresh(); });
+  function preset(name, quiet) {
+    stop(); empty();
+    const set = (n) => { S.n = n; $('#lab-n').value = n; };
+    if (name === 'bell') { set(2); setGate(0, 0, { g: 'H', role: 's' }); addTwo(1, 0, 1, 'CX'); }
+    else if (name === 'ghz') { set(6); setGate(0, 0, { g: 'H', role: 's' }); for (let i = 0; i < 5; i++) addTwo(i + 1, i, i + 1, 'CX'); }
+    else if (name === 'brick' || name === 'deep') {
+      const n = name === 'brick' ? 6 : 8, layers = name === 'brick' ? 4 : 5; set(n);
+      for (let L = 0; L < layers; L++) {
+        for (let q = 0; q < n; q++) setGate(2 * L, q, { g: 'RY', role: 's', th: 35 + ((q * 47 + L * 71) % 110) });
+        for (let q = L % 2; q + 1 < n; q += 2) addTwo(2 * L + 1, q, q + 1, 'CX');
+      }
+    }
+    S.step = 0; recompute(); S.step = 0; render();
+    if (quiet) { S.step = S.last; render(); }
+    else if (name !== 'clear' && !REDUCE) setTimeout(startPlay, 250); else if (name !== 'clear') { S.step = S.last; render(); }
+  }
+  $('#lab-pre').addEventListener('change', e => { if (e.target.value) preset(e.target.value); });
+  preset('ghz', true); // a live example is loaded; it plays when the section scrolls into view
+  REDRAW.push(render);
+  new IntersectionObserver((es, io) => { if (es[0].isIntersecting) { io.disconnect(); if (!REDUCE) setTimeout(() => { if (!S.playing && S.step === S.last && S.last > 0) { S.step = 0; render(); startPlay(); } }, 500); } }, { threshold: .35 }).observe($('#lab .panel'));
+})();
+
+/* ================= compiler routing ================= */
+(() => {
+  const svg = $('#dev'), stat = $('#rt-status'), stats = $('#rt-stats');
+  const BASE = [.012, .031, .018, .045, .022, .027, .015, .038, .02, .033, .024, .017];
+  const R = { kind: 'ring', topo: null, bad: new Set(), sel: null, timers: [], last: null };
+  let RW = 560;
+  function pos(i) {
+    const pad = RW < 480 ? 28 : 56;
+    if (R.kind === 'line') return { x: pad + i * (RW - 2 * pad) / 7, y: 130 };
+    if (R.kind === 'ring') { const a = -Math.PI / 2 + i * Math.PI / 4, rx = Math.min(150, (RW - 2 * pad) / 2); return { x: RW / 2 + rx * Math.cos(a), y: 130 + 98 * Math.sin(a) }; }
+    return { x: pad + 20 + (i % 4) * (RW - 2 * pad - 40) / 3, y: i < 4 ? 80 : 180 };
+  }
+  const err = (u, v) => R.bad.has(HS.edgeKey(u, v)) ? .45 : BASE[R.topo.edges.findIndex(([a, b]) => HS.edgeKey(a, b) === HS.edgeKey(u, v)) % BASE.length];
+  const w = (u, v) => -Math.log(1 - err(u, v));
+  function lab(p, q) {
+    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+    if (R.kind !== 'ring') return { x: mx, y: my - 9 };
+    const dx = mx - RW / 2, dy = (my - 130) * 1.4, d = Math.hypot(dx, dy) || 1; return { x: mx + dx / d * 16, y: my + dy / d * 12 + 3 };
+  }
+  function colorOf(p) { const t = clamp((p - .01) / .1, 0, 1); return `rgb(${Math.round(184 + 46 * t)},${Math.round(115 - 9 * t + 20 * (1 - t))},${Math.round(51 + 43 * t)})`; }
+  function build() {
+    RW = fitW(svg, 260); R.topo = HS.topology(R.kind); let s = '';
+    R.topo.edges.forEach(([a, b], k) => { const p = pos(a), q = pos(b), e = err(a, b);
+      s += `<g><line class="edge" data-e="${HS.edgeKey(a, b)}" x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="${e > .2 ? COL.alarm : colorOf(e)}" stroke-width="${e > .2 ? 2 : 3}" ${e > .2 ? 'stroke-dasharray="5 5"' : ''}/>
+        <line class="hit" data-e="${HS.edgeKey(a, b)}" x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}"><title>Link ${a}–${b}: ${(e * 100).toFixed(1)}% error. Tap to ${e > .2 ? 'repair' : 'degrade'}.</title></line>
+        <text x="${lab(p, q).x}" y="${lab(p, q).y}" fill="${COL.mute}" font-size="10" text-anchor="middle" pointer-events="none">${(e * 100).toFixed(1)}%</text></g>`; });
+    for (let i = 0; i < R.topo.n; i++) { const p = pos(i);
+      s += `<circle class="qn${R.sel === i ? ' sel' : ''}" data-q="${i}" cx="${p.x}" cy="${p.y}" r="17" tabindex="0" role="button" aria-label="Qubit ${i}"/><text class="qt" x="${p.x}" y="${p.y}">${i}</text>`; }
+    svg.innerHTML = s;
+  }
+  function clearTimers() { R.timers.forEach(clearTimeout); R.timers = []; }
+  function pick(q) {
+    clearTimers();
+    if (R.sel === null) { R.sel = q; build(); stat.textContent = `Control is qubit ${q}. Tap the target qubit.`; return; }
+    if (R.sel === q) { R.sel = null; build(); stat.textContent = 'Cancelled. Tap a control qubit.'; return; }
+    const c = R.sel; R.sel = null; run(c, q);
+  }
+  function run(c, t, quiet) {
+    R.last = [c, t]; build();
+    const path = HS.shortestPath(R.topo, c, t, w), hops = HS.shortestPath(R.topo, c, t, () => 1);
+    if (!path) { stat.textContent = 'These qubits are not connected.'; return; }
+    const swaps = path.length - 2, ps = HS.routeSuccess(path, err), hs = HS.routeSuccess(hops, err), same = path.join() === hops.join();
+    const pathStr = path.join(' → ');
+    stats.innerHTML =
+      `<div class="card"><small>Route taken</small><strong>${pathStr}</strong></div>` +
+      `<div class="card"><small>SWAPs · CNOT gates</small><strong>${swaps} · ${3 * swaps + 1}</strong></div>` +
+      `<div class="card mps"><small>Success probability, lowest-error route</small><strong>${(ps * 100).toFixed(1)}%</strong></div>` +
+      `<div class="card sv"><small>Success probability, fewest hops</small><strong>${(hs * 100).toFixed(1)}%${same ? '' : ' (' + hops.join(' → ') + ')'}</strong></div>`;
+    stat.textContent = swaps === 0 ? `Qubits ${c} and ${t} are neighbours: one CNOT, no SWAPs.`
+      : `Moving the control from qubit ${c} to qubit ${path[path.length - 2]} takes ${swaps} SWAP${swaps > 1 ? 's' : ''}, then one CNOT.` + (R.kind === 'line' && swaps ? ' A line has a single path, so noise cannot change the route.' : '') + (!same ? ' The lowest-error route is longer than the shortest one but more reliable.' : '');
+    // animate
+    const edgeEl = (a, b) => $(`.edge[data-e="${HS.edgeKey(a, b)}"]`, svg), q = i => $(`.qn[data-q="${i}"]`, svg);
+    const hot = (a, b) => { const e = edgeEl(a, b); if (e) { e.style.stroke = COL.steel; e.setAttribute('stroke-width', 6); } };
+    if (REDUCE || quiet) { path.slice(0, -1).forEach((a, k) => hot(a, path[k + 1])); const qq = q(t); if (qq) qq.classList.add('sel'); return; }
+    const tok = document.createElementNS(NS, 'circle'); const p0 = pos(c); tok.setAttribute('class', 'tok'); tok.setAttribute('r', 7); tok.setAttribute('cx', p0.x); tok.setAttribute('cy', p0.y); svg.appendChild(tok);
+    path.slice(0, -1).forEach((a, k) => {
+      R.timers.push(setTimeout(() => { hot(a, path[k + 1]); const p = pos(path[k + 1]); tok.style.transition = 'all .35s'; tok.setAttribute('cx', p.x); tok.setAttribute('cy', p.y); }, 350 + k * 600));
+    });
+    R.timers.push(setTimeout(() => { const qq = q(t); if (qq) qq.classList.add('sel'); }, 350 + (path.length - 1) * 600));
+  }
+  svg.addEventListener('click', e => {
+    const hit = e.target.closest('.hit'), qn = e.target.closest('.qn');
+    if (qn) return pick(+qn.dataset.q);
+    if (hit) { clearTimers(); const k = hit.dataset.e; R.bad.has(k) ? R.bad.delete(k) : R.bad.add(k); build();
+      if (R.last) run(R.last[0], R.last[1]); else stat.textContent = R.bad.has(k) ? `Link ${k} is now degraded (45% error).` : `Link ${k} repaired.`; }
+  });
+  svg.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.q !== undefined) { e.preventDefault(); pick(+e.target.dataset.q); } });
+  $$('#topo button').forEach(b => b.addEventListener('click', () => { clearTimers(); R.kind = b.dataset.t; R.sel = null; R.last = null; R.bad.clear(); stats.innerHTML = '';
+    $$('#topo button').forEach(x => x.setAttribute('aria-pressed', x === b)); build(); stat.textContent = 'Tap a control qubit, then a target qubit.'; }));
+  $('#rt-reset').addEventListener('click', () => { clearTimers(); R.bad.clear(); build(); if (R.last) run(R.last[0], R.last[1]); });
+  $('#rt-replay').addEventListener('click', () => { if (R.last) { clearTimers(); run(R.last[0], R.last[1]); } });
+  build(); stat.textContent = 'Tap a control qubit, then a target qubit. Try 0 and 3.';
+  REDRAW.push(() => { build(); if (R.last) run(R.last[0], R.last[1], true); });
+  run(0, 3, true);
+})();
+
+/* ================= measured charts ================= */
+function makeChart(svg, tipEl, legendEl, cfg) {
+  const H = +svg.getAttribute('height') || 300; let W = 640, m = { l: 60, r: 14, t: 12, b: 40 }, iw = 0;
+  const ih = H - m.t - m.b;
+  const lx = v => Math.log2(v), x0 = lx(cfg.xs[0]), x1 = lx(cfg.xs[cfg.xs.length - 1]);
+  const X = v => m.l + (lx(v) - x0) / (x1 - x0) * iw;
+  const yf = cfg.ylog ? Math.log10 : (v => v);
+  const Y = v => m.t + ih - (yf(clamp(v, cfg.ymin, cfg.ymax)) - yf(cfg.ymin)) / (yf(cfg.ymax) - yf(cfg.ymin)) * ih;
+  let hover = -1, on = {}; cfg.series.forEach(s => on[s.id] = true);
+  function draw() {
+    W = fitW(svg, H); m.l = W < 500 ? 50 : 60; iw = W - m.l - m.r;
+    let s = '';
+    for (const t of cfg.yticks) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="rgba(235,228,220,.08)"/><text x="${m.l - 8}" y="${Y(t) + 4}" fill="${COL.mute}" font-size="10" text-anchor="end">${cfg.yfmt(t)}</text>`;
+    for (const v of cfg.xs) s += `<line x1="${X(v)}" x2="${X(v)}" y1="${m.t}" y2="${m.t + ih}" stroke="rgba(235,228,220,.05)"/><text x="${X(v)}" y="${H - 22}" fill="${COL.mute}" font-size="10" text-anchor="middle">${v}</text>`;
+    s += `<text x="${W / 2}" y="${H - 6}" fill="${COL.mute}" font-size="10" text-anchor="middle">${cfg.xlabel}</text><text transform="translate(12 ${m.t + ih / 2}) rotate(-90)" fill="${COL.mute}" font-size="10" text-anchor="middle">${cfg.ylabel}</text>`;
+    for (const se of cfg.series) { if (!on[se.id]) continue;
+      s += `<path d="${se.pts.map(([x, y], i) => (i ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(y).toFixed(1)).join('')}" fill="none" stroke="${se.color}" stroke-width="2.4" ${se.dash ? 'stroke-dasharray="6 5"' : ''}/>`;
+      se.pts.forEach(([x, y]) => s += `<circle cx="${X(x)}" cy="${Y(y)}" r="3.2" fill="${se.color}"/>`); }
+    if (hover >= 0) { const hx = cfg.xs[hover]; s += `<line x1="${X(hx)}" x2="${X(hx)}" y1="${m.t}" y2="${m.t + ih}" stroke="${COL.ink}" stroke-dasharray="2 4" opacity=".6"/>`;
+      for (const se of cfg.series) { if (!on[se.id]) continue; const p = se.pts.find(q => q[0] === hx); if (p) s += `<circle cx="${X(hx)}" cy="${Y(p[1])}" r="6" fill="none" stroke="${se.color}" stroke-width="2"/>`; } }
+    svg.innerHTML = s;
+    if (hover >= 0) { const hx = cfg.xs[hover]; tipEl.textContent = `${cfg.xname} ${hx}: ` + cfg.series.filter(se => on[se.id]).map(se => { const p = se.pts.find(q => q[0] === hx); return p ? `${se.name} ${cfg.vfmt(p[1])}` : null; }).filter(Boolean).join(' · '); }
+  }
+  legendEl.innerHTML = cfg.series.map(se => `<button class="btn ghost sm" type="button" data-id="${se.id}" aria-pressed="true"><span style="display:inline-block;width:18px;height:0;border-top:3px ${se.dash ? 'dashed' : 'solid'} ${se.color};margin-right:8px"></span>${se.name}</button>`).join('');
+  legendEl.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; on[b.dataset.id] = !on[b.dataset.id]; b.setAttribute('aria-pressed', on[b.dataset.id]); draw(); });
+  const at = clientX => { const r = svg.getBoundingClientRect(), vx = (clientX - r.left) / r.width * W; let best = 0; cfg.xs.forEach((v, i) => { if (Math.abs(X(v) - vx) < Math.abs(X(cfg.xs[best]) - vx)) best = i; }); return best; };
+  svg.addEventListener('pointermove', e => { hover = at(e.clientX); draw(); });
+  svg.addEventListener('pointerdown', e => { hover = at(e.clientX); draw(); });
+  svg.addEventListener('keydown', e => { if (e.key === 'ArrowRight') hover = Math.min(cfg.xs.length - 1, hover + 1); else if (e.key === 'ArrowLeft') hover = Math.max(0, hover < 0 ? 0 : hover - 1); else return; e.preventDefault(); draw(); });
+  REDRAW.push(draw); draw();
+  return { set(c) { Object.assign(cfg, c); on = {}; cfg.series.forEach(s => on[s.id] = true); legendEl.innerHTML = cfg.series.map(se => `<button class="btn ghost sm" type="button" data-id="${se.id}" aria-pressed="true"><span style="display:inline-block;width:18px;height:0;border-top:3px ${se.dash ? 'dashed' : 'solid'} ${se.color};margin-right:8px"></span>${se.name}</button>`).join(''); hover = -1; tipEl.textContent = 'Hover, tap or use the arrow keys to read values.'; draw(); } };
+}
+const GAC = {"sizes": [64, 128, 256, 512, 1024, 2048], "attn": {"cuda_dense": [[64, 0.0712], [128, 0.1256], [256, 0.0789], [512, 0.1206], [1024, 0.2989], [2048, 1.0467]], "cpu_dense": [[64, 0.0258], [128, 0.0581], [256, 0.1194], [512, 0.3834], [1024, 2.1253], [2048, 21.8498]], "cpu_sparse": [[128, 0.4912], [256, 0.7274], [512, 1.8552], [1024, 3.4524], [2048, 6.745]], "cuda_sparse": [[128, 2.2641], [256, 3.608], [512, 7.0561], [1024, 13.8551], [2048, 27.5705]]}, "mm": {"cuda": [[64, 0.0202], [128, 0.0184], [256, 0.027], [512, 0.0963], [1024, 0.5499], [2048, 4.1944]], "cpu": [[64, 0.0058], [128, 0.0219], [256, 0.0955], [512, 0.8128], [1024, 7.3344], [2048, 59.0452]]}};
+const FID = {"brick": [[2, 0.1808], [4, 0.724], [8, 0.9904], [16, 1.0], [32, 1.0], [64, 1.0]], "haar": [[2, 0.0309], [4, 0.1611], [8, 0.5246], [16, 0.8638], [32, 0.9883], [64, 1.0]], "worst": [[8, 16], [10, 32], [12, 64], [14, 128]]};
+(() => {
+  const ms = v => v < .1 ? v.toFixed(3) + ' ms' : v < 10 ? v.toFixed(2) + ' ms' : v.toFixed(1) + ' ms';
+  const sets = {
+    attn: { xs: GAC.sizes, series: [
+      { id: 'cd', name: 'CUDA dense', color: COL.copper, pts: GAC.attn.cuda_dense },
+      { id: 'pd', name: 'CPU dense', color: COL.steel, pts: GAC.attn.cpu_dense },
+      { id: 'ps', name: 'CPU block-sparse', color: '#cdbfae', dash: true, pts: GAC.attn.cpu_sparse },
+      { id: 'gs', name: 'CUDA block-sparse', color: COL.alarm, dash: true, pts: GAC.attn.cuda_sparse }] },
+    mm: { xs: GAC.sizes, series: [
+      { id: 'cu', name: 'CUDA cuBLAS', color: COL.copper, pts: GAC.mm.cuda },
+      { id: 'bl', name: 'CPU BLAS', color: COL.steel, pts: GAC.mm.cpu }] }
+  };
+  const ch = makeChart($('#hw-chart'), $('#hw-tip'), $('#hw-legend'), { ...sets.attn, ylog: true, ymin: .01, ymax: 100, yticks: [.01, .1, 1, 10, 100], yfmt: v => v + ' ms', vfmt: ms, xname: 'n =', xlabel: 'size n', ylabel: 'time per call' });
+  function table(op) {
+    const s = sets[op].series; $('#hw-table').innerHTML = '<table><tr><th>n</th>' + s.map(x => `<th>${x.name}</th>`).join('') + '</tr>' + GAC.sizes.map(n => `<tr><td>${n}</td>` + s.map(x => { const p = x.pts.find(q => q[0] === n); return `<td>${p ? ms(p[1]) : '–'}</td>`; }).join('') + '</tr>').join('') + '</table>';
+  }
+  table('attn');
+  $$('#hw-op button').forEach(b => b.addEventListener('click', () => { $$('#hw-op button').forEach(x => x.setAttribute('aria-pressed', x === b)); ch.set(sets[b.dataset.op]); table(b.dataset.op); }));
+
+  makeChart($('#fid-chart'), $('#fid-tip'), $('#fid-legend'), {
+    xs: [2, 4, 8, 16, 32, 64], ylog: false, ymin: 0, ymax: 1, yticks: [0, .25, .5, .75, 1], yfmt: v => (v * 100) + '%', vfmt: v => (v * 100).toFixed(1) + '%', xname: 'χ =', xlabel: 'bond dimension cap χ', ylabel: 'fidelity with the exact state',
+    series: [{ id: 'bw', name: 'Brickwork (local structure)', color: COL.copper, pts: FID.brick }, { id: 'hr', name: 'Random two-qubit unitaries', color: COL.steel, pts: FID.haar }] });
+  $('#worst').innerHTML = FID.worst.map(([n, b]) => `<div class="card"><small>${n} qubits, depth ${n}</small><strong>χ = ${b}</strong><small style="margin-top:4px">= 2<sup>${n / 2}</sup>, exact</small></div>`).join('');
+})();
+
+/* ================= copy button ================= */
+$('#copy').addEventListener('click', async () => {
+  const txt = $('#cmd').textContent.replace(/^Copy/, '').replace('# Python 3.10+\n', '').trim(), b = $('#copy');
+  try { await navigator.clipboard.writeText(txt); b.textContent = 'Copied'; } catch { const r = document.createRange(); r.selectNodeContents($('#cmd')); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = 'Selected'; }
+  setTimeout(() => b.textContent = 'Copy', 1800);
+});
+
+</script>
 </body>
 </html>
